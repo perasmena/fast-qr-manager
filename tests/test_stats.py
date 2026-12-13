@@ -145,3 +145,46 @@ def test_aggregate_daily_and_maintenance_preserves_history(client):
     # Historical day is preserved in scan_daily (excluding bot) and returned by stats endpoint
     data = client.get(f"/api/codes/{slug}/stats").json()
     assert data["series"] == [{"day": "2024-01-15", "scans": 2, "uniques": 2, "fallbacks": 1}]
+
+    # JSON export includes scan_daily aggregates even after raw scans are purged
+    exported = client.get(f"/api/codes/{slug}/export", params={"format": "json"}).json()
+    assert exported["scans"] == []
+    assert exported["daily"] == [{"day": "2024-01-15", "scans": 2, "uniques": 2, "fallbacks": 1}]
+
+
+def test_monitoring_anomalies_fallback_and_foreign_spikes(client, tmp_path, monkeypatch):
+    # Requires admin auth
+    with TestClient(create_app()) as anon:
+        assert anon.get("/api/monitoring/anomalies").status_code == 401
+
+    healthy_slug = _mkcode(destination="https://x.co/healthy")
+    _add_scans(healthy_slug, [("destination", "DE", "mobile")] * 5)
+    ok = client.get(
+        "/api/monitoring/anomalies",
+        params={"min_scans": 5, "expected_countries": "DE,AT,CH"},
+    )
+    assert ok.status_code == 200
+    assert ok.json()["status"] == "ok"
+    assert ok.json()["alerts"] == []
+
+    # Fallback spike + foreign-country surge (bots excluded from alert calculation)
+    attacked_slug = _mkcode(destination="https://x.co/attacked")
+    _add_scans(
+        attacked_slug,
+        [("fallback", "BR", "mobile")] * 4
+        + [("destination", "BR", "mobile")] * 2
+        + [("fallback", "US", "bot")] * 20,
+    )
+    monkeypatch.setenv("EXPECTED_COUNTRIES", "DE,AT,CH")
+    r = client.get("/api/monitoring/anomalies", params={"min_scans": 5})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "alert"
+    by_type = {a["type"]: a for a in body["alerts"]}
+    assert set(by_type) == {"fallback_spike", "foreign_country_spike"}
+    assert by_type["fallback_spike"]["slug"] == attacked_slug
+    assert by_type["fallback_spike"]["total_scans"] == 6
+    assert by_type["fallback_spike"]["fallbacks"] == 4
+    assert by_type["foreign_country_spike"]["slug"] == attacked_slug
+    assert by_type["foreign_country_spike"]["foreign_scans"] == 6
+    assert by_type["foreign_country_spike"]["top_foreign_countries"] == [{"country": "BR", "n": 6}]

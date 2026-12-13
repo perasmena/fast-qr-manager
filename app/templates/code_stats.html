@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Stats: {{ code.slug }} — fast-qr-manager{% endblock %}
+{% block content %}
+<h1>Stats — <code>{{ code.slug }}</code>{% if code.title %} ({{ code.title }}){% endif %}</h1>
+<p>
+  <a href="/admin/codes/{{ code.slug }}">Back to code</a> ·
+  <a href="/api/codes/{{ code.slug }}/export?format=csv">Export CSV</a> ·
+  <a href="/api/codes/{{ code.slug }}/export?format=json">Export JSON</a>
+</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="get" action="/admin/codes/{{ code.slug }}/stats" class="row" style="align-items: end; margin-bottom: 1rem;">
+  <label>From (YYYY-MM-DD) <input type="text" name="from" placeholder="2026-01-01" value="{{ from_day or '' }}"></label>
+  <label>To (YYYY-MM-DD) <input type="text" name="to" placeholder="2026-12-31" value="{{ to_day or '' }}"></label>
+  <label><input type="checkbox" name="exclude_bots" value="1" {% if exclude_bots %}checked{% endif %}> Exclude bots</label>
+  <input type="hidden" name="submitted" value="1">
+  <button type="submit">Apply</button>
+</form>
+<p>Total scans: {{ stats.totals.scans }} · Fallbacks/expired: {{ stats.totals.fallbacks }}</p>
+{% set chart_width = [600, stats.series|length * 20]|max %}
+<svg width="100%" height="120" viewBox="0 0 {{ chart_width }} 120" preserveAspectRatio="none">
+  {% for point in stats.series %}
+    {% set h = (point.scans / stats.max_scans * 100) if stats.max_scans else 0 %}
+    <rect x="{{ loop.index0 * 20 }}" y="{{ 110 - h }}" width="16" height="{{ h }}" fill="#369">
+      <title>{{ point.day }}: {{ point.scans }}</title>
+    </rect>
+  {% endfor %}
+</svg>
+<table>
+  <tr><th>Day</th><th>Scans</th><th>Unique</th><th>Fallbacks</th></tr>
+  {% for point in stats.series %}
+  <tr><td>{{ point.day }}</td><td>{{ point.scans }}</td><td>{{ point.uniques }}</td><td>{{ point.fallbacks }}</td></tr>
+  {% else %}
+  <tr><td colspan="4" class="muted">No scans in range</td></tr>
+  {% endfor %}
+</table>
+<div class="row" style="margin-top: 1.5rem;">
+  <div class="card" style="flex: 1;">
+    <h2>Top countries</h2>
+    <table>
+      <tr><th>Country</th><th>Scans</th></tr>
+      {% for row in stats.countries %}
+      <tr><td>{{ row.country }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="card" style="flex: 1;">
+    <h2>Devices</h2>
+    <table>
+      <tr><th>Device</th><th>Scans</th></tr>
+      {% for row in stats.devices %}
+      <tr><td>{{ row.device_class or 'unknown' }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="card" style="flex: 1;">
+    <h2>Outcomes</h2>
+    <table>
+      <tr><th>Outcome</th><th>Scans</th></tr>
+      {% for row in stats.outcomes %}
+      <tr><td>{{ row.outcome }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+{% endblock %}

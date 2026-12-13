@@ -171,3 +171,76 @@ def test_form_validation_rejects_invalid_inputs(client):
         r = client.post("/admin/codes", data=bad_data, follow_redirects=False)
         assert r.status_code == 422
         assert 'class="error"' in r.text
+
+
+def test_flash_messages_scan_counts_and_stats_page(client):
+    _login(client)
+    csrf = _csrf_from(client.get("/admin/codes/new").text)
+
+    r = client.post(
+        "/admin/codes",
+        data={"csrf": csrf, "slug": "book-ch1", "destination": "https://example.com/ch1"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+
+    # Flash message appears once on detail page, then clears
+    detail = client.get("/admin/codes/book-ch1")
+    assert "Code &#39;book-ch1&#39; created." in detail.text
+    detail_again = client.get("/admin/codes/book-ch1")
+    assert 'class="flash"' not in detail_again.text
+
+    # Add scans and verify list scan count + detail breakdown + /admin/codes/{slug}/stats
+    conn = get_connection()
+    try:
+        code = repository.get_code_by_slug(conn, "book-ch1")
+        repository.insert_scan(
+            conn, code["id"], outcome="destination", country="DE", device_class="mobile"
+        )
+        repository.insert_scan(
+            conn, code["id"], outcome="fallback", country="FR", device_class="bot"
+        )
+    finally:
+        conn.close()
+
+    listing = client.get("/admin/codes")
+    assert "<th>Scans</th>" in listing.text
+    assert "<td>1</td>" in listing.text
+
+    detail = client.get("/admin/codes/book-ch1")
+    assert "Top countries" in detail.text
+    assert "<td>DE</td>" in detail.text
+    assert "<td>mobile</td>" in detail.text
+
+    stats_page = client.get("/admin/codes/book-ch1/stats")
+    assert stats_page.status_code == 200
+    assert "<td>DE</td>" in stats_page.text
+    assert "<td>FR</td>" not in stats_page.text  # bot excluded by default
+
+    stats_with_bots = client.get(
+        "/admin/codes/book-ch1/stats", params={"submitted": "1"}
+    )
+    assert stats_with_bots.status_code == 200
+    assert "<td>FR</td>" in stats_with_bots.text
+    assert "<td>bot</td>" in stats_with_bots.text
+
+    bad_range = client.get("/admin/codes/book-ch1/stats", params={"from": "not-a-day"})
+    assert bad_range.status_code == 422
+    assert 'class="error"' in bad_range.text
+
+    # Update & delete flash messages
+    edit_csrf = _csrf_from(client.get("/admin/codes/book-ch1/edit").text)
+    client.post(
+        "/admin/codes/book-ch1",
+        data={"csrf": edit_csrf, "destination": "https://example.com/ch1-v2", "active": "on"},
+        follow_redirects=False,
+    )
+    assert "Code &#39;book-ch1&#39; updated." in client.get("/admin/codes/book-ch1").text
+
+    del_csrf = _csrf_from(client.get("/admin/codes/book-ch1").text)
+    client.post(
+        "/admin/codes/book-ch1/delete",
+        data={"csrf": del_csrf},
+        follow_redirects=False,
+    )
+    assert "Code &#39;book-ch1&#39; deleted." in client.get("/admin/codes").text

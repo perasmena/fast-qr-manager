@@ -20,11 +20,16 @@ class Settings:
     trusted_proxies: tuple[str, ...] = ()
     privacy_contact_email: str = ""
     controller_name: str = ""
+    expected_countries: tuple[str, ...] = ()
 
 
 def get_settings() -> Settings:
     raw_proxies = os.environ.get("TRUSTED_PROXIES", "")
     trusted_proxies = tuple(p.strip() for p in raw_proxies.split(",") if p.strip())
+    raw_countries = os.environ.get("EXPECTED_COUNTRIES", "")
+    expected_countries = tuple(
+        c.strip().upper() for c in raw_countries.split(",") if c.strip()
+    )
     return Settings(
         database_path=os.environ.get("DATABASE_PATH", "data/fast-qr-manager.db"),
         base_url=os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/"),
@@ -36,6 +41,7 @@ def get_settings() -> Settings:
         trusted_proxies=trusted_proxies,
         privacy_contact_email=os.environ.get("PRIVACY_CONTACT_EMAIL", "").strip(),
         controller_name=os.environ.get("CONTROLLER_NAME", "").strip(),
+        expected_countries=expected_countries,
     )
 
 

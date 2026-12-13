@@ -18,7 +18,8 @@
 ## Daily operations
 
 - `scripts/backup.sh` via cron (daily, online SQLite snapshot, `age -r` encrypted, 30-day retention).
-- `scripts/healthcheck.sh` via cron (every 5 min); alert on non-"ok".
+- `scripts/healthcheck.sh` via cron (every 5 min); alerts on downtime, non-302/303 canary response, or latency > `MAX_LATENCY_MS` (default 300 ms).
+- `scripts/check-anomalies.sh` via cron (hourly); queries `GET /api/monitoring/anomalies` and alerts on fallback spikes or unexpected foreign-country scan surges (possible sticker-over attacks).
 - Background jobs inside the app: daily aggregation → 90-day scan purge + salt rotation (every 24 h).
 
 ## Rollback

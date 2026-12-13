@@ -3,9 +3,11 @@
 <h1><code>{{ code.slug }}</code> — {{ code.title or 'untitled' }}</h1>
 <p>
   <a href="/admin/codes/{{ code.slug }}/edit">Edit</a> ·
+  <a href="/admin/codes/{{ code.slug }}/stats">Stats</a> ·
   <a href="/api/codes/{{ code.slug }}/qr.svg">QR SVG</a> ·
   <a href="/api/codes/{{ code.slug }}/qr.png">QR PNG</a> ·
-  <a href="/api/codes/{{ code.slug }}/export?format=csv">Export CSV</a>
+  <a href="/api/codes/{{ code.slug }}/export?format=csv">Export CSV</a> ·
+  <a href="/api/codes/{{ code.slug }}/export?format=json">Export JSON</a>
 </p>
 <div class="row">
   <div class="card"><img src="/api/codes/{{ code.slug }}/qr.svg" alt="QR code" width="148"></div>
@@ -37,7 +39,42 @@
   <tr><td>{{ point.day }}</td><td>{{ point.scans }}</td><td>{{ point.uniques }}</td><td>{{ point.fallbacks }}</td></tr>
   {% endfor %}
 </table>
-<form method="post" action="/admin/codes/{{ code.slug }}/delete">
+<div class="row" style="margin-top: 1.5rem;">
+  <div class="card" style="flex: 1;">
+    <h3>Top countries</h3>
+    <table>
+      <tr><th>Country</th><th>Scans</th></tr>
+      {% for row in stats.countries %}
+      <tr><td>{{ row.country }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="card" style="flex: 1;">
+    <h3>Devices</h3>
+    <table>
+      <tr><th>Device</th><th>Scans</th></tr>
+      {% for row in stats.devices %}
+      <tr><td>{{ row.device_class or 'unknown' }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div class="card" style="flex: 1;">
+    <h3>Outcomes</h3>
+    <table>
+      <tr><th>Outcome</th><th>Scans</th></tr>
+      {% for row in stats.outcomes %}
+      <tr><td>{{ row.outcome }}</td><td>{{ row.n }}</td></tr>
+      {% else %}
+      <tr><td colspan="2" class="muted">No data</td></tr>
+      {% endfor %}
+    </table>
+  </div>
+</div>
+<form method="post" action="/admin/codes/{{ code.slug }}/delete" style="margin-top: 1.5rem;">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit">Delete code</button>
 </form>
