@@ -158,6 +158,20 @@ def list_audit(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
     ).fetchall()
 
 
+def code_stats_summary(conn: sqlite3.Connection, code_id: int) -> dict:
+    row = conn.execute(
+        "SELECT COUNT(*) AS total_scans,"
+        " SUM(CASE WHEN outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
+        " FROM scans WHERE code_id = ?",
+        (code_id,),
+    ).fetchone()
+    return {
+        "destination_scans": count_destination_scans(conn, code_id),
+        "total_scans": row["total_scans"] if row else 0,
+        "fallbacks": (row["fallbacks"] or 0) if row else 0,
+    }
+
+
 def purge_old_scans(conn: sqlite3.Connection, retention_days: int = 90) -> int:
     cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime(
         "%Y-%m-%d %H:%M:%S"
