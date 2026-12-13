@@ -1,11 +1,25 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.templating import Jinja2Templates
 
 from app import admin, admin_ui, jobs, migrations, qr_render, redirect, stats
 from app.config import get_settings, warn_insecure_defaults
 from app.db import get_connection
+
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
+        " frame-ancestors 'none'"
+    ),
+}
 
 
 @asynccontextmanager
@@ -38,11 +52,25 @@ def create_app() -> FastAPI:
     def healthz() -> JSONResponse:
         return JSONResponse({"status": "ok"})
 
+    @app.middleware("http")
+    async def add_security_headers(request: Request, call_next):
+        response = await call_next(request)
+        for key, value in SECURITY_HEADERS.items():
+            response.headers[key] = value
+        if get_settings().base_url.startswith("https://"):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return response
+
     @app.get("/privacy", response_class=HTMLResponse)
-    def privacy() -> HTMLResponse:
-        return HTMLResponse(
-            "<h1>Privacy policy</h1><p>Full policy is being prepared. "
-            "We collect anonymous scan statistics only.</p>"
+    def privacy(request: Request) -> HTMLResponse:
+        settings = get_settings()
+        return templates.TemplateResponse(
+            request,
+            "privacy.html",
+            {
+                "privacy_contact_email": settings.privacy_contact_email,
+                "controller_name": settings.controller_name,
+            },
         )
 
     @app.exception_handler(404)
