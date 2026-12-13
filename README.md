@@ -19,3 +19,10 @@ docker compose up --build   # app + caddy, http://localhost
 ```
 
 `GET /healthz` returns `{"status": "ok"}`. Design doc: [docs/design.md](docs/design.md).
+
+## Print guidance
+
+- Use `GET /api/codes/{slug}/qr.svg` (vector, preferred for print layout) or `GET /api/codes/{slug}/qr.png?scale=10` (300 DPI PNG fallback).
+- Codes encode only the short redirect URL (`{BASE_URL}/q/{slug}`), with error correction level **H** (30% recovery) and a 4-module quiet zone.
+- Print at least **2 cm × 2 cm** with high contrast (dark modules on a light background).
+- Print the human-readable short URL beneath each QR code for readers in low-signal environments.
