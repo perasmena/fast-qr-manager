@@ -25,7 +25,7 @@ def _validate_code_fields(fields: dict) -> None:
         raise ValueError(f"Unknown code fields: {', '.join(sorted(unknown))}")
 
 
-def create_code(conn: sqlite3.Connection, **fields) -> str:
+def create_code(conn: sqlite3.Connection, *, commit: bool = True, **fields) -> str:
     slug = fields.pop("slug", None) or new_slug()
     _validate_code_fields(fields)
     columns = ", ".join(["slug", *fields.keys()])
@@ -34,7 +34,8 @@ def create_code(conn: sqlite3.Connection, **fields) -> str:
         f"INSERT INTO codes ({columns}) VALUES ({placeholders})",
         (slug, *fields.values()),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return slug
 
 
@@ -61,7 +62,7 @@ def list_codes(
     return conn.execute(query, params).fetchall()
 
 
-def update_code(conn: sqlite3.Connection, slug: str, **fields) -> bool:
+def update_code(conn: sqlite3.Connection, slug: str, *, commit: bool = True, **fields) -> bool:
     if not fields:
         return False
     _validate_code_fields(fields)
@@ -71,7 +72,8 @@ def update_code(conn: sqlite3.Connection, slug: str, **fields) -> bool:
         f"UPDATE codes SET {assignments}, updated_at = datetime('now') WHERE slug = ?",
         params,
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return cursor.rowcount > 0
 
 
@@ -144,12 +146,21 @@ def rotate_ip_hash_salt(conn: sqlite3.Connection) -> str:
     return salt
 
 
-def log_audit(conn: sqlite3.Connection, admin_user: str, action: str, code_slug: str | None, detail: str | None) -> None:
+def log_audit(
+    conn: sqlite3.Connection,
+    admin_user: str,
+    action: str,
+    code_slug: str | None,
+    detail: str | None,
+    *,
+    commit: bool = True,
+) -> None:
     conn.execute(
         "INSERT INTO audit_log (admin_user, action, code_slug, detail) VALUES (?, ?, ?, ?)",
         (admin_user, action, code_slug, detail),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
 
 def list_audit(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:

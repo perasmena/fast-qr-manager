@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Import CSV — fast-qr-manager{% endblock %}
+{% block content %}
+<h1>Bulk import QR codes (CSV)</h1>
+<p>
+  Upload a UTF-8 CSV file (or paste CSV rows below) with a required <code>destination</code> column.
+  <a href="/api/codes/import/template">Download sample CSV template</a>.
+</p>
+<p class="muted">
+  Supported columns: <code>slug</code>, <code>destination</code>, <code>fallback_url</code>,
+  <code>title</code>, <code>page</code>, <code>campaign</code>, <code>notes</code>,
+  <code>active</code>, <code>valid_from</code>, <code>valid_until</code>,
+  <code>scan_cap</code>, <code>one_time</code>.
+</p>
+
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+{% if preview %}
+<div class="flash">
+  <strong>Dry run succeeded (no changes saved):</strong>
+  would create {{ preview.created }}, update {{ preview.updated }}, skip {{ preview.skipped }}.
+</div>
+{% endif %}
+
+{% if errors %}
+<div class="error" style="margin-top: 1rem;">
+  <strong>Validation failed — no codes were imported ({{ errors|length }} error{{ 's' if errors|length != 1 else '' }}):</strong>
+</div>
+<table style="margin-top: .5rem;">
+  <tr><th>Row</th><th>Field</th><th>Message</th></tr>
+  {% for err in errors %}
+  <tr><td>{{ err.row }}</td><td><code>{{ err.field }}</code></td><td>{{ err.message }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+
+<form method="post" action="/admin/codes/import" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>CSV file <input type="file" name="file" accept=".csv,text/csv"></label>
+  <label>Or paste CSV content
+    <textarea name="csv_text" rows="8" placeholder="slug,destination,title,campaign&#10;ch1-quiz,https://example.com/ch1,Chapter 1,edition-1">{{ csv_text or '' }}</textarea>
+  </label>
+  <label>When a slug already exists
+    <select name="on_duplicate">
+      <option value="error" {% if on_duplicate == 'error' %}selected{% endif %}>Fail import (error)</option>
+      <option value="skip" {% if on_duplicate == 'skip' %}selected{% endif %}>Skip existing slugs</option>
+      <option value="update" {% if on_duplicate == 'update' %}selected{% endif %}>Update existing slugs</option>
+    </select>
+  </label>
+  <label><input type="checkbox" name="dry_run" value="1" {% if dry_run %}checked{% endif %}> Dry run (validate only, do not write to database)</label>
+  <button type="submit" style="margin-top: 1rem;">Import</button>
+</form>
+{% endblock %}
