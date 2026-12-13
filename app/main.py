@@ -15,8 +15,12 @@ async def lifespan(app: FastAPI):
         migrations.apply_migrations(conn)
     finally:
         conn.close()
-    jobs.start_jobs()
-    yield
+    thread, stop_event = jobs.start_jobs()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        thread.join(timeout=2)
 
 
 def create_app() -> FastAPI:

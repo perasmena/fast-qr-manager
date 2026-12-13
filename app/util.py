@@ -21,13 +21,28 @@ def new_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+BOT_TOKENS = (
+    "bot",
+    "crawl",
+    "spider",
+    "slurp",
+    "facebookexternalhit",
+    "whatsapp",
+    "curl/",
+    "python-requests",
+    "python-httpx",
+    "wget",
+    "headless",
+)
+
+
 def device_class_from_ua(user_agent: str) -> str:
     ua = (user_agent or "").lower()
     if not ua:
         return "other"
-    if "bot" in ua or "crawl" in ua or "spider" in ua:
+    if any(token in ua for token in BOT_TOKENS):
         return "bot"
-    if "ipad" in ua or "tablet" in ua:
+    if "ipad" in ua or "tablet" in ua or ("android" in ua and "mobile" not in ua):
         return "tablet"
     if "mobile" in ua or "iphone" in ua or "android" in ua:
         return "mobile"

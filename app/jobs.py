@@ -1,6 +1,5 @@
 import logging
 import threading
-import time
 
 from app import repository
 from app.db import get_connection
@@ -15,22 +14,23 @@ def purge_retention() -> int:
     conn = get_connection()
     try:
         deleted = repository.purge_old_scans(conn, RETENTION_DAYS)
-        repository.rotate_ip_hash_salt(conn)
+        if deleted > 0:
+            repository.rotate_ip_hash_salt(conn)
         return deleted
     finally:
         conn.close()
 
 
-def _job_loop() -> None:
-    while True:
+def _job_loop(stop_event: threading.Event, interval: float = JOB_INTERVAL_SECONDS) -> None:
+    while not stop_event.wait(interval):
         try:
             purge_retention()
         except Exception:
             logger.exception("retention purge failed")
-        time.sleep(JOB_INTERVAL_SECONDS)
 
 
-def start_jobs() -> threading.Thread:
-    thread = threading.Thread(target=_job_loop, daemon=True)
+def start_jobs(interval: float = JOB_INTERVAL_SECONDS) -> tuple[threading.Thread, threading.Event]:
+    stop_event = threading.Event()
+    thread = threading.Thread(target=_job_loop, args=(stop_event, interval), daemon=True)
     thread.start()
-    return thread
+    return thread, stop_event

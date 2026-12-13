@@ -19,8 +19,15 @@ CODE_FIELDS = (
 )
 
 
+def _validate_code_fields(fields: dict) -> None:
+    unknown = set(fields) - set(CODE_FIELDS)
+    if unknown:
+        raise ValueError(f"Unknown code fields: {', '.join(sorted(unknown))}")
+
+
 def create_code(conn: sqlite3.Connection, **fields) -> str:
     slug = fields.pop("slug", None) or new_slug()
+    _validate_code_fields(fields)
     columns = ", ".join(["slug", *fields.keys()])
     placeholders = ", ".join(["?"] * (len(fields) + 1))
     conn.execute(
@@ -57,6 +64,7 @@ def list_codes(
 def update_code(conn: sqlite3.Connection, slug: str, **fields) -> bool:
     if not fields:
         return False
+    _validate_code_fields(fields)
     assignments = ", ".join(f"{field} = ?" for field in fields)
     params = [*fields.values(), slug]
     cursor = conn.execute(
@@ -87,15 +95,20 @@ def insert_scan(
         " VALUES (?, ?, ?, ?, ?, ?)",
         (code_id, country, device_class, outcome, ip_hash, visitor_token),
     )
+    if outcome == "destination":
+        conn.execute(
+            "UPDATE codes SET destination_scans = destination_scans + 1 WHERE id = ?",
+            (code_id,),
+        )
     conn.commit()
 
 
 def count_destination_scans(conn: sqlite3.Connection, code_id: int) -> int:
     row = conn.execute(
-        "SELECT COUNT(*) AS n FROM scans WHERE code_id = ? AND outcome = 'destination'",
+        "SELECT destination_scans FROM codes WHERE id = ?",
         (code_id,),
     ).fetchone()
-    return row["n"]
+    return row["destination_scans"] if row else 0
 
 
 def has_visitor_token(conn: sqlite3.Connection, code_id: int, token_hash: str) -> bool:
