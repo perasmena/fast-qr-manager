@@ -15,7 +15,10 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+    "Content-Security-Policy": (
+        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
+        " frame-ancestors 'none'"
+    ),
 }
 
 
@@ -60,7 +63,15 @@ def create_app() -> FastAPI:
 
     @app.get("/privacy", response_class=HTMLResponse)
     def privacy(request: Request) -> HTMLResponse:
-        return templates.TemplateResponse(request, "privacy.html", {})
+        settings = get_settings()
+        return templates.TemplateResponse(
+            request,
+            "privacy.html",
+            {
+                "privacy_contact_email": settings.privacy_contact_email,
+                "controller_name": settings.controller_name,
+            },
+        )
 
     @app.exception_handler(404)
     async def not_found(request: Request, exc) -> HTMLResponse | JSONResponse:

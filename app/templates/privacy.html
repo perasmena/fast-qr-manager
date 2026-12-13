@@ -1,28 +1,43 @@
-{% extends "base.html" %}
-{% block title %}Privacy policy — fast-qr-manager{% endblock %}
-{% block content %}
-<h1>Privacy policy</h1>
-<p>When you scan one of our QR codes, your phone contacts this server, which records a small,
-anonymous scan entry and redirects you to the linked page.</p>
-<h2>What we collect (for 90 days only)</h2>
-<ul>
-  <li>date and time of the scan (UTC)</li>
-  <li>country derived from the IP address — the IP address itself is never stored</li>
-  <li>device class (mobile / tablet / desktop / other)</li>
-  <li>whether the scan was redirected or shown the expired-link page</li>
-  <li>a salted hash used only to estimate unique devices</li>
-</ul>
-<p>For "one-time" links, a random token is kept in a first-party cookie on this domain for up to
-90 days; only its hash is stored on the server.</p>
-<h2>What we do not do</h2>
-<p>No names, emails, precise locations, advertising identifiers, profiling, or sharing with
-third parties.</p>
-<h2>Legal basis, retention, your rights</h2>
-<p>Legal basis: legitimate interest (Art. 6(1)(f) GDPR). Raw scan entries are deleted after
-90 days; only anonymous daily aggregates may be kept longer. To access, correct, or delete
-your scan data, or to object, email <strong>[privacy contact email]</strong> — we respond within
-30 days. You may also complain to your national data protection authority.</p>
-<h2>Hosting</h2>
-<p>Self-hosted in the European Union; no data leaves the EU. The only sub-processor is our
-hosting provider under a data processing agreement.</p>
-{% endblock %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy — fast-qr-manager</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 48rem; padding: 0 1rem; color: #1a1a1a; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Privacy policy</h1>
+    {% if controller_name %}
+    <p><strong>Controller:</strong> {{ controller_name }}</p>
+    {% endif %}
+    <p>When you scan one of our QR codes, your phone contacts this server, which records a small,
+    anonymous scan entry and redirects you to the linked page.</p>
+    <h2>What we collect (for 90 days only)</h2>
+    <ul>
+      <li>date and time of the scan (UTC)</li>
+      <li>country derived from the IP address — the IP address itself is never stored</li>
+      <li>device class (mobile / tablet / desktop / other)</li>
+      <li>whether the scan was redirected or shown the expired-link page</li>
+      <li>a salted hash used only to estimate unique devices</li>
+    </ul>
+    <p>For "one-time" links, a random token is kept in a first-party cookie on this domain for up to
+    90 days; only its hash is stored on the server.</p>
+    <h2>What we do not do</h2>
+    <p>No names, emails, precise locations, advertising identifiers, profiling, or sharing with
+    third parties.</p>
+    <h2>Legal basis, retention, your rights</h2>
+    <p>Legal basis: legitimate interest (Art. 6(1)(f) GDPR). Raw scan entries are deleted after
+    90 days; only anonymous daily aggregates may be kept longer. To access, correct, or delete
+    your scan data, or to object, email
+    <strong>{{ privacy_contact_email or '[privacy contact email]' }}</strong> — we respond within
+    30 days. You may also complain to your national data protection authority.</p>
+    <h2>Hosting</h2>
+    <p>Self-hosted in the European Union; no data leaves the EU. The only sub-processor is our
+    hosting provider under a data processing agreement.</p>
+  </main>
+</body>
+</html>

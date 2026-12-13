@@ -18,6 +18,8 @@ class Settings:
     geoip_db_path: str
     ip_hash_salt: str
     trusted_proxies: tuple[str, ...] = ()
+    privacy_contact_email: str = ""
+    controller_name: str = ""
 
 
 def get_settings() -> Settings:
@@ -32,6 +34,8 @@ def get_settings() -> Settings:
         geoip_db_path=os.environ.get("GEOIP_DB_PATH", "data/geoip.mmdb"),
         ip_hash_salt=os.environ.get("IP_HASH_SALT", DEFAULT_IP_HASH_SALT),
         trusted_proxies=trusted_proxies,
+        privacy_contact_email=os.environ.get("PRIVACY_CONTACT_EMAIL", "").strip(),
+        controller_name=os.environ.get("CONTROLLER_NAME", "").strip(),
     )
 
 
