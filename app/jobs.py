@@ -25,8 +25,13 @@ def _job_loop(stop_event: threading.Event, interval: float = JOB_INTERVAL_SECOND
     while not stop_event.wait(interval):
         try:
             purge_retention()
+            conn = get_connection()
+            try:
+                repository.aggregate_daily(conn)
+            finally:
+                conn.close()
         except Exception:
-            logger.exception("retention purge failed")
+            logger.exception("background job failed")
 
 
 def start_jobs(interval: float = JOB_INTERVAL_SECONDS) -> tuple[threading.Thread, threading.Event]:
