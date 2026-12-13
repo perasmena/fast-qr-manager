@@ -21,15 +21,20 @@ def purge_retention() -> int:
         conn.close()
 
 
+def run_maintenance() -> tuple[int, int]:
+    conn = get_connection()
+    try:
+        aggregated = repository.aggregate_daily(conn)
+    finally:
+        conn.close()
+    deleted = purge_retention()
+    return aggregated, deleted
+
+
 def _job_loop(stop_event: threading.Event, interval: float = JOB_INTERVAL_SECONDS) -> None:
     while not stop_event.wait(interval):
         try:
-            purge_retention()
-            conn = get_connection()
-            try:
-                repository.aggregate_daily(conn)
-            finally:
-                conn.close()
+            run_maintenance()
         except Exception:
             logger.exception("background job failed")
 

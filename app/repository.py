@@ -172,16 +172,21 @@ def code_stats_summary(conn: sqlite3.Connection, code_id: int) -> dict:
     }
 
 
-def aggregate_daily(conn: sqlite3.Connection) -> int:
-    conn.execute("DELETE FROM scan_daily")
+def aggregate_daily(conn: sqlite3.Connection, exclude_bots: bool = True) -> int:
+    where = "WHERE COALESCE(device_class, '') != 'bot'" if exclude_bots else ""
     rows = conn.execute(
         "SELECT code_id, date(ts) AS day, COUNT(*) AS scans,"
         " COUNT(DISTINCT COALESCE(ip_hash, visitor_token)) AS uniques,"
         " SUM(CASE WHEN outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
-        " FROM scans GROUP BY code_id, date(ts)"
+        f" FROM scans {where} GROUP BY code_id, date(ts)"
     ).fetchall()
     conn.executemany(
-        "INSERT INTO scan_daily (code_id, day, scans, uniques, fallbacks) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO scan_daily (code_id, day, scans, uniques, fallbacks)"
+        " VALUES (?, ?, ?, ?, ?)"
+        " ON CONFLICT(code_id, day) DO UPDATE SET"
+        " scans = excluded.scans,"
+        " uniques = excluded.uniques,"
+        " fallbacks = excluded.fallbacks",
         [(r["code_id"], r["day"], r["scans"], r["uniques"], r["fallbacks"]) for r in rows],
     )
     conn.commit()
@@ -204,16 +209,35 @@ def stats_for_code(
         clauses.append("date(ts) <= ?")
         params.append(to_day)
     if exclude_bots:
-        clauses.append("device_class != 'bot'")
+        clauses.append("COALESCE(device_class, '') != 'bot'")
     where = " AND ".join(clauses)
 
-    series = conn.execute(
+    raw_series = conn.execute(
         f"SELECT date(ts) AS day, COUNT(*) AS scans,"
         f" COUNT(DISTINCT COALESCE(ip_hash, visitor_token)) AS uniques,"
         f" SUM(CASE WHEN outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
         f" FROM scans WHERE {where} GROUP BY date(ts) ORDER BY day",
         params,
     ).fetchall()
+
+    daily_clauses = ["code_id = ?"]
+    daily_params: list = [code_id]
+    if from_day:
+        daily_clauses.append("day >= ?")
+        daily_params.append(from_day)
+    if to_day:
+        daily_clauses.append("day <= ?")
+        daily_params.append(to_day)
+    daily_where = " AND ".join(daily_clauses)
+    daily_rows = conn.execute(
+        f"SELECT day, scans, uniques, fallbacks FROM scan_daily WHERE {daily_where} ORDER BY day",
+        daily_params,
+    ).fetchall()
+
+    merged: dict[str, dict] = {r["day"]: dict(r) for r in daily_rows}
+    for r in raw_series:
+        merged[r["day"]] = dict(r)
+    series = [merged[day] for day in sorted(merged)]
 
     countries = conn.execute(
         f"SELECT country, COUNT(*) AS n FROM scans WHERE {where} AND country IS NOT NULL"
@@ -233,19 +257,27 @@ def stats_for_code(
     ).fetchall()
 
     return {
-        "series": [dict(r) for r in series],
+        "series": series,
         "countries": [dict(r) for r in countries],
         "devices": [dict(r) for r in devices],
         "outcomes": [dict(r) for r in outcomes],
     }
 
 
-def stats_for_campaign(conn: sqlite3.Connection, campaign: str, exclude_bots: bool = True) -> dict:
+def stats_for_campaign(
+    conn: sqlite3.Connection,
+    campaign: str,
+    from_day: str | None = None,
+    to_day: str | None = None,
+    exclude_bots: bool = True,
+) -> dict:
     codes = conn.execute("SELECT id FROM codes WHERE campaign = ?", (campaign,)).fetchall()
     series: dict[str, dict] = {}
     totals = {"scans": 0, "uniques": 0, "fallbacks": 0}
     for code in codes:
-        s = stats_for_code(conn, code["id"], exclude_bots=exclude_bots)
+        s = stats_for_code(
+            conn, code["id"], from_day=from_day, to_day=to_day, exclude_bots=exclude_bots
+        )
         for point in s["series"]:
             day = point["day"]
             if day not in series:
@@ -253,10 +285,15 @@ def stats_for_campaign(conn: sqlite3.Connection, campaign: str, exclude_bots: bo
             series[day]["scans"] += point["scans"]
             series[day]["uniques"] += point["uniques"]
             series[day]["fallbacks"] += point["fallbacks"]
-        totals["scans"] += sum(p["scans"] for p in s["series"])
-        totals["fallbacks"] += sum(p["fallbacks"] for p in s["series"])
-    return {"campaign": campaign, "codes": len(codes), "totals": totals,
-            "series": [series[d] for d in sorted(series)]}
+            totals["scans"] += point["scans"]
+            totals["uniques"] += point["uniques"]
+            totals["fallbacks"] += point["fallbacks"]
+    return {
+        "campaign": campaign,
+        "codes": len(codes),
+        "totals": totals,
+        "series": [series[d] for d in sorted(series)],
+    }
 
 
 def export_scans(conn: sqlite3.Connection, code_id: int) -> list[dict]:
