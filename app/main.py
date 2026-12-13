@@ -1,10 +1,12 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from app import admin, qr_render, redirect, stats
+from app.config import get_settings, warn_insecure_defaults
 
 
 def create_app() -> FastAPI:
+    warn_insecure_defaults(get_settings())
     app = FastAPI(title="fast-qr-manager", version="0.1.0")
 
     app.include_router(redirect.router)
@@ -24,7 +26,10 @@ def create_app() -> FastAPI:
         )
 
     @app.exception_handler(404)
-    async def not_found(request, exc) -> HTMLResponse:
+    async def not_found(request: Request, exc) -> HTMLResponse | JSONResponse:
+        if request.url.path == "/api" or request.url.path.startswith("/api/"):
+            detail = getattr(exc, "detail", "Not found")
+            return JSONResponse({"detail": detail}, status_code=404)
         return HTMLResponse(
             "<h1>Not found</h1><p><a href='/privacy'>Privacy policy</a></p>",
             status_code=404,
