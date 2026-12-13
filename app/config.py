@@ -17,9 +17,12 @@ class Settings:
     admin_password_hash: str
     geoip_db_path: str
     ip_hash_salt: str
+    trusted_proxies: tuple[str, ...] = ()
 
 
 def get_settings() -> Settings:
+    raw_proxies = os.environ.get("TRUSTED_PROXIES", "")
+    trusted_proxies = tuple(p.strip() for p in raw_proxies.split(",") if p.strip())
     return Settings(
         database_path=os.environ.get("DATABASE_PATH", "data/fast-qr-manager.db"),
         base_url=os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/"),
@@ -28,6 +31,7 @@ def get_settings() -> Settings:
         admin_password_hash=os.environ.get("ADMIN_PASSWORD_HASH", ""),
         geoip_db_path=os.environ.get("GEOIP_DB_PATH", "data/geoip.mmdb"),
         ip_hash_salt=os.environ.get("IP_HASH_SALT", DEFAULT_IP_HASH_SALT),
+        trusted_proxies=trusted_proxies,
     )
 
 
