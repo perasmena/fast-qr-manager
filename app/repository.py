@@ -144,6 +144,34 @@ def rotate_ip_hash_salt(conn: sqlite3.Connection) -> str:
     return salt
 
 
+def log_audit(conn: sqlite3.Connection, admin_user: str, action: str, code_slug: str | None, detail: str | None) -> None:
+    conn.execute(
+        "INSERT INTO audit_log (admin_user, action, code_slug, detail) VALUES (?, ?, ?, ?)",
+        (admin_user, action, code_slug, detail),
+    )
+    conn.commit()
+
+
+def list_audit(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+
+
+def code_stats_summary(conn: sqlite3.Connection, code_id: int) -> dict:
+    row = conn.execute(
+        "SELECT COUNT(*) AS total_scans,"
+        " SUM(CASE WHEN outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
+        " FROM scans WHERE code_id = ?",
+        (code_id,),
+    ).fetchone()
+    return {
+        "destination_scans": count_destination_scans(conn, code_id),
+        "total_scans": row["total_scans"] if row else 0,
+        "fallbacks": (row["fallbacks"] or 0) if row else 0,
+    }
+
+
 def purge_old_scans(conn: sqlite3.Connection, retention_days: int = 90) -> int:
     cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime(
         "%Y-%m-%d %H:%M:%S"
