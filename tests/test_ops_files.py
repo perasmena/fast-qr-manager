@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -10,7 +11,20 @@ def test_prod_compose_parses_and_has_required_services():
     services = compose["services"]
     assert {"app", "caddy"} <= set(services)
     assert services["app"]["restart"] == "unless-stopped"
+    assert services["caddy"]["restart"] == "unless-stopped"
     assert "data" in compose["volumes"]
+
+    # GeoIP must be mounted on app, NOT caddy
+    app_volumes = services["app"]["volumes"]
+    caddy_volumes = services["caddy"]["volumes"]
+    assert any("geoip" in v and v.endswith(":ro") for v in app_volumes)
+    assert not any("geoip" in v for v in caddy_volumes)
+
+    # App is isolated on an internal network and both services configure log rotation
+    assert compose["networks"]["internal"]["internal"] is True
+    assert services["app"]["networks"] == ["internal"]
+    assert "logging" in services["app"]
+    assert "logging" in services["caddy"]
 
 
 def test_dev_compose_parses():
@@ -18,20 +32,55 @@ def test_dev_compose_parses():
     assert {"app", "caddy"} <= set(compose["services"])
 
 
-def test_scripts_exist_and_executable():
+def test_scripts_exist_executable_and_valid_posix_sh():
     for name in ("fetch-geoip.sh", "backup.sh", "healthcheck.sh"):
         path = ROOT / "scripts" / name
         assert path.exists()
         assert path.stat().st_mode & 0o111, f"{name} not executable"
+        res = subprocess.run(
+            ["/bin/sh", "-n", str(path)], check=False, capture_output=True, text=True
+        )
+        assert res.returncode == 0, f"{name} failed sh -n: {res.stderr}"
+
+    backup = (ROOT / "scripts" / "backup.sh").read_text()
+    assert "<<<" not in backup
+    assert "age -r " in backup
+    assert "rclone copyto " in backup
+    assert "src.backup(" in backup
+
+    health = (ROOT / "scripts" / "healthcheck.sh").read_text()
+    assert "--max-redirs 0" not in health
 
 
 def test_prod_caddyfile_and_env_example_exist():
-    assert (ROOT / "Caddyfile.prod").read_text().strip()
+    caddyfile = (ROOT / "Caddyfile.prod").read_text().strip()
+    assert caddyfile
+    assert "auto_https on" not in caddyfile
+    assert "reverse_proxy app:8000" in caddyfile
+    assert caddyfile.count("{") == caddyfile.count("}")
+
     env = (ROOT / ".env.prod.example").read_text()
-    for key in ("BASE_URL", "SECRET_KEY", "ADMIN_PASSWORD_HASH", "IP_HASH_SALT", "BACKUP_REMOTE"):
+    for key in (
+        "QR_DOMAIN",
+        "BASE_URL",
+        "SECRET_KEY",
+        "ADMIN_PASSWORD_HASH",
+        "IP_HASH_SALT",
+        "GEOIP_DB_PATH",
+        "PRIVACY_CONTACT_EMAIL",
+        "BACKUP_REMOTE",
+        "BACKUP_AGE_PUBLIC_KEY",
+    ):
         assert key in env
 
 
 def test_ops_docs_exist():
-    for name in ("ops-runbook.md", "privacy-notice.md", "dpia-assessment.md", "dsr-process.md", "breach-runbook.md", "security-checklist.md"):
+    for name in (
+        "ops-runbook.md",
+        "privacy-notice.md",
+        "dpia-assessment.md",
+        "dsr-process.md",
+        "breach-runbook.md",
+        "security-checklist.md",
+    ):
         assert (ROOT / "docs" / name).exists(), name

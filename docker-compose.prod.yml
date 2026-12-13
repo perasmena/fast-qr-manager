@@ -4,8 +4,11 @@ services:
     env_file: .env.prod
     volumes:
       - data:/srv/app/data
+      - ./geoip:/srv/app/geoip:ro
     expose:
       - "8000"
+    networks:
+      - internal
     restart: unless-stopped
     logging:
       driver: json-file
@@ -15,17 +18,30 @@ services:
 
   caddy:
     image: caddy:2
+    env_file: .env.prod
     ports:
       - "80:80"
       - "443:443"
     volumes:
       - ./Caddyfile.prod:/etc/caddy/Caddyfile:ro
-      - ./data/geoip.mmdb:/srv/geoip.mmdb:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      - internal
+      - public
     depends_on:
       - app
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  internal:
+    internal: true
+  public:
 
 volumes:
   data:

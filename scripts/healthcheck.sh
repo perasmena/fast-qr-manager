@@ -6,6 +6,10 @@ set -eu
 : "${BASE_URL:?set BASE_URL}"
 : "${CANARY_SLUG:?set CANARY_SLUG}"
 
-curl -fsS -o /dev/null --max-time 10 "$BASE_URL/healthz"
-curl -fsS -o /dev/null --max-time 10 -w '' "$BASE_URL/q/$CANARY_SLUG" -L --max-redirs 0 -o /dev/null -w '%{http_code}' | grep -q '^30[23]$'
-echo "ok"
+BASE="${BASE_URL%/}"
+curl -fsS -o /dev/null --max-time 10 "$BASE/healthz"
+code=$(curl -sS -o /dev/null --max-time 10 -w '%{http_code}' "$BASE/q/$CANARY_SLUG")
+case "$code" in
+  302|303) echo "ok" ;;
+  *) echo "canary check failed: HTTP $code" >&2; exit 1 ;;
+esac

@@ -1,19 +1,36 @@
 #!/bin/sh
-# Downloads a GeoLite2-Country (or compatible) mmdb into data/geoip.mmdb.
+# Downloads a GeoLite2-Country (or compatible) mmdb into geoip/geoip.mmdb.
 # Requires GEOIP_LICENSE_KEY (MaxMind license key) or a direct URL in GEOIP_MMDB_URL.
 set -eu
 
 cd "$(dirname "$0")/.."
-mkdir -p data
+mkdir -p geoip
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
 
 if [ -n "${GEOIP_MMDB_URL:-}" ]; then
-  curl -fsSL "$GEOIP_MMDB_URL" -o data/geoip.mmdb.tar.gz
+  case "$GEOIP_MMDB_URL" in
+    *.mmdb)
+      curl -fsSL "$GEOIP_MMDB_URL" -o "$TMP/geoip.mmdb"
+      ;;
+    *)
+      curl -fsSL "$GEOIP_MMDB_URL" -o "$TMP/geoip.tar.gz"
+      tar -xzf "$TMP/geoip.tar.gz" -C "$TMP"
+      FOUND=$(find "$TMP" -type f -name '*.mmdb' | head -n 1)
+      [ -n "$FOUND" ] || { echo "no .mmdb file found in archive" >&2; exit 1; }
+      mv "$FOUND" "$TMP/geoip.mmdb"
+      ;;
+  esac
 else
   : "${GEOIP_LICENSE_KEY:?set GEOIP_LICENSE_KEY or GEOIP_MMDB_URL}"
-  curl -fsSL "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=${GEOIP_LICENSE_KEY}&suffix=tar.gz" -o data/geoip.mmdb.tar.gz
+  printf 'url = "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=%s&suffix=tar.gz"\n' \
+    "$GEOIP_LICENSE_KEY" | curl -fsSL -K - -o "$TMP/geoip.tar.gz"
+  tar -xzf "$TMP/geoip.tar.gz" -C "$TMP"
+  FOUND=$(find "$TMP" -type f -name '*.mmdb' | head -n 1)
+  [ -n "$FOUND" ] || { echo "no .mmdb file found in archive" >&2; exit 1; }
+  mv "$FOUND" "$TMP/geoip.mmdb"
 fi
 
-tar -xzf data/geoip.mmdb.tar.gz -C data --wildcards '*/GeoLite2-Country.mmdb' --strip-components=1
-rm -f data/geoip.mmdb.tar.gz
-mv data/GeoLite2-Country.mmdb data/geoip.mmdb
-echo "geoip db ready: data/geoip.mmdb"
+mv "$TMP/geoip.mmdb" geoip/geoip.mmdb
+echo "geoip db ready: geoip/geoip.mmdb"
