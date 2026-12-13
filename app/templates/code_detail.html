@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<h1><code>{{ code.slug }}</code> — {{ code.title or 'untitled' }}</h1>
+<p>
+  <a href="/admin/codes/{{ code.slug }}/edit">Edit</a> ·
+  <a href="/api/codes/{{ code.slug }}/qr.svg">QR SVG</a> ·
+  <a href="/api/codes/{{ code.slug }}/qr.png">QR PNG</a> ·
+  <a href="/api/codes/{{ code.slug }}/export?format=csv">Export CSV</a>
+</p>
+<div class="row">
+  <div class="card"><img src="/api/codes/{{ code.slug }}/qr.svg" alt="QR code" width="148"></div>
+  <div class="card">
+    <p><strong>Destination:</strong> {{ code.destination }}</p>
+    <p><strong>Fallback:</strong> {{ code.fallback_url or '(hosted default page)' }}</p>
+    <p><strong>Page:</strong> {{ code.page or '—' }} · <strong>Campaign:</strong> {{ code.campaign or '—' }}</p>
+    <p><strong>Active:</strong> {{ 'yes' if code.active else 'no' }} ·
+       <strong>One-time:</strong> {{ 'yes' if code.one_time else 'no' }} ·
+       <strong>Scan cap:</strong> {{ code.scan_cap or '—' }}</p>
+    <p><strong>Window:</strong> {{ code.valid_from or '—' }} → {{ code.valid_until or '—' }}</p>
+    <p><strong>Short URL:</strong> <code>{{ base_url }}/q/{{ code.slug }}</code></p>
+  </div>
+</div>
+<h2>Scans (last 90 days)</h2>
+<p>Total: {{ stats.totals.scans }} · Fallbacks/expired: {{ stats.totals.fallbacks }}</p>
+<svg width="600" height="120" viewBox="0 0 600 120">
+  {% for point in stats.series %}
+    {% set h = (point.scans / stats.max_scans * 100) if stats.max_scans else 0 %}
+    <rect x="{{ loop.index0 * 20 }}" y="{{ 110 - h }}" width="16" height="{{ h }}" fill="#369" title="{{ point.day }}: {{ point.scans }}"/>
+  {% endfor %}
+</svg>
+<table>
+  <tr><th>Day</th><th>Scans</th><th>Unique</th><th>Fallbacks</th></tr>
+  {% for point in stats.series %}
+  <tr><td>{{ point.day }}</td><td>{{ point.scans }}</td><td>{{ point.uniques }}</td><td>{{ point.fallbacks }}</td></tr>
+  {% endfor %}
+</table>
+<form method="post" action="/admin/codes/{{ code.slug }}/delete">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit">Delete code</button>
+</form>
+{% endblock %}
