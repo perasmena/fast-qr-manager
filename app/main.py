@@ -1,0 +1,41 @@
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+
+from app import admin, qr_render, redirect, stats
+from app.config import get_settings, warn_insecure_defaults
+
+
+def create_app() -> FastAPI:
+    warn_insecure_defaults(get_settings())
+    app = FastAPI(title="fast-qr-manager", version="0.1.0")
+
+    app.include_router(redirect.router)
+    app.include_router(admin.router)
+    app.include_router(qr_render.router)
+    app.include_router(stats.router)
+
+    @app.get("/healthz")
+    def healthz() -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    def privacy() -> HTMLResponse:
+        return HTMLResponse(
+            "<h1>Privacy policy</h1><p>Full policy is being prepared. "
+            "We collect anonymous scan statistics only.</p>"
+        )
+
+    @app.exception_handler(404)
+    async def not_found(request: Request, exc) -> HTMLResponse | JSONResponse:
+        if request.url.path == "/api" or request.url.path.startswith("/api/"):
+            detail = getattr(exc, "detail", "Not found")
+            return JSONResponse({"detail": detail}, status_code=404)
+        return HTMLResponse(
+            "<h1>Not found</h1><p><a href='/privacy'>Privacy policy</a></p>",
+            status_code=404,
+        )
+
+    return app
+
+
+app = create_app()
