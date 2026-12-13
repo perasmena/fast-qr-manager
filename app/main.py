@@ -1,13 +1,31 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from app import admin, qr_render, redirect, stats
+from app import admin, jobs, migrations, qr_render, redirect, stats
 from app.config import get_settings, warn_insecure_defaults
+from app.db import get_connection
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    conn = get_connection()
+    try:
+        migrations.apply_migrations(conn)
+    finally:
+        conn.close()
+    thread, stop_event = jobs.start_jobs()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        thread.join(timeout=2)
 
 
 def create_app() -> FastAPI:
     warn_insecure_defaults(get_settings())
-    app = FastAPI(title="fast-qr-manager", version="0.1.0")
+    app = FastAPI(title="fast-qr-manager", version="0.1.0", lifespan=lifespan)
 
     app.include_router(redirect.router)
     app.include_router(admin.router)
