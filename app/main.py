@@ -28,7 +28,8 @@ def create_app() -> FastAPI:
     app = FastAPI(title="fast-qr-manager", version="0.1.0", lifespan=lifespan)
 
     app.include_router(redirect.router)
-    app.include_router(admin.router)
+    app.include_router(admin.api_router)
+    app.include_router(admin.web_router)
     app.include_router(qr_render.router)
     app.include_router(stats.router)
 

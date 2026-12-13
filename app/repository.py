@@ -144,6 +144,20 @@ def rotate_ip_hash_salt(conn: sqlite3.Connection) -> str:
     return salt
 
 
+def log_audit(conn: sqlite3.Connection, admin_user: str, action: str, code_slug: str | None, detail: str | None) -> None:
+    conn.execute(
+        "INSERT INTO audit_log (admin_user, action, code_slug, detail) VALUES (?, ?, ?, ?)",
+        (admin_user, action, code_slug, detail),
+    )
+    conn.commit()
+
+
+def list_audit(conn: sqlite3.Connection, limit: int = 100) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)
+    ).fetchall()
+
+
 def purge_old_scans(conn: sqlite3.Connection, retention_days: int = 90) -> int:
     cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime(
         "%Y-%m-%d %H:%M:%S"
