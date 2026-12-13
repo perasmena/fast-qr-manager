@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from app import admin, auth, repository
+from app import admin, auth, csv_import, repository
 from app import stats as stats_mod
 from app.config import get_settings
 from app.db import get_connection
@@ -224,6 +224,115 @@ async def code_create(request: Request):
         conn.close()
     response = RedirectResponse(f"/admin/codes/{new_slug}", status_code=303)
     _set_flash(response, f"Code '{new_slug}' created.")
+    return response
+
+
+@router.get("/codes/import", response_class=HTMLResponse)
+def codes_import_page(request: Request):
+    session = _session_or_redirect(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    return templates.TemplateResponse(
+        request,
+        "codes_import.html",
+        {
+            "csrf": auth.make_csrf_token(session),
+            "on_duplicate": "error",
+            "dry_run": False,
+            "csv_text": "",
+            "preview": None,
+            "errors": [],
+            "error": None,
+            "flash": None,
+        },
+    )
+
+
+@router.post("/codes/import", response_class=HTMLResponse)
+async def codes_import_submit(request: Request):
+    session = auth.read_session_data(request)
+    form = await request.form()
+    auth.verify_csrf_token(session, form.get("csrf"))
+
+    on_duplicate = (form.get("on_duplicate") or "error").strip()
+    dry_run = form.get("dry_run") == "1"
+    csv_text = form.get("csv_text") or ""
+    upload = form.get("file")
+
+    raw_bytes = b""
+    if upload is not None and hasattr(upload, "read"):
+        raw_bytes = await upload.read(csv_import.MAX_CSV_BYTES + 1)
+    if not raw_bytes and isinstance(csv_text, str) and csv_text.strip():
+        raw_bytes = csv_text.encode("utf-8")
+
+    conn = get_connection()
+    try:
+        try:
+            result = csv_import.import_codes_csv(
+                conn,
+                raw_bytes,
+                admin_user=session["u"],
+                on_duplicate=on_duplicate,
+                dry_run=dry_run,
+            )
+        except HTTPException as exc:
+            return templates.TemplateResponse(
+                request,
+                "codes_import.html",
+                {
+                    "csrf": auth.make_csrf_token(session),
+                    "on_duplicate": on_duplicate,
+                    "dry_run": dry_run,
+                    "csv_text": csv_text if isinstance(csv_text, str) else "",
+                    "preview": None,
+                    "errors": [],
+                    "error": str(exc.detail),
+                    "flash": None,
+                },
+                status_code=exc.status_code,
+            )
+    finally:
+        conn.close()
+
+    if result.errors:
+        return templates.TemplateResponse(
+            request,
+            "codes_import.html",
+            {
+                "csrf": auth.make_csrf_token(session),
+                "on_duplicate": on_duplicate,
+                "dry_run": dry_run,
+                "csv_text": csv_text if isinstance(csv_text, str) else "",
+                "preview": None,
+                "errors": result.errors,
+                "error": None,
+                "flash": None,
+            },
+            status_code=422,
+        )
+
+    if dry_run:
+        return templates.TemplateResponse(
+            request,
+            "codes_import.html",
+            {
+                "csrf": auth.make_csrf_token(session),
+                "on_duplicate": on_duplicate,
+                "dry_run": True,
+                "csv_text": csv_text if isinstance(csv_text, str) else "",
+                "preview": result.to_dict(),
+                "errors": [],
+                "error": None,
+                "flash": None,
+            },
+            status_code=200,
+        )
+
+    response = RedirectResponse("/admin/codes", status_code=303)
+    _set_flash(
+        response,
+        f"Imported CSV: {result.created} created, {result.updated} updated, {result.skipped} skipped.",
+    )
     return response
 
 

@@ -4,10 +4,10 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app import auth, redirect, repository
+from app import auth, csv_import, redirect, repository
 from app.config import get_settings
 from app.db import get_connection
 from app.util import is_valid_slug
@@ -196,6 +196,55 @@ def list_codes(
         return [dict(row) for row in repository.list_codes(conn, campaign=campaign, active=active)]
     finally:
         conn.close()
+
+
+@api_router.get("/codes/import/template")
+def import_template(admin_user: str = Depends(auth.require_admin)):
+    return Response(
+        content=csv_import.sample_csv(),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="codes-template.csv"'},
+    )
+
+
+@api_router.post("/codes/import")
+async def bulk_import_codes(
+    request: Request,
+    on_duplicate: str = "error",
+    dry_run: bool = False,
+    admin_user: str = Depends(auth.require_admin),
+):
+    content_type = request.headers.get("content-type", "").lower()
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or not hasattr(upload, "read"):
+            raise HTTPException(status_code=422, detail="missing 'file' upload")
+        raw_bytes = await upload.read(csv_import.MAX_CSV_BYTES + 1)
+    else:
+        raw_bytes = await request.body()
+
+    conn = get_connection()
+    try:
+        try:
+            result = csv_import.import_codes_csv(
+                conn,
+                raw_bytes,
+                admin_user=admin_user,
+                on_duplicate=on_duplicate,
+                dry_run=dry_run,
+            )
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+    finally:
+        conn.close()
+
+    if result.errors:
+        return JSONResponse(
+            {"detail": "csv validation failed", "errors": result.errors},
+            status_code=422,
+        )
+    return JSONResponse(result.to_dict(), status_code=200 if dry_run else 201)
 
 
 @api_router.get("/codes/{slug}")
