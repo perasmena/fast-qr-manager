@@ -33,7 +33,7 @@ def test_dev_compose_parses():
 
 
 def test_scripts_exist_executable_and_valid_posix_sh():
-    for name in ("fetch-geoip.sh", "backup.sh", "healthcheck.sh"):
+    for name in ("fetch-geoip.sh", "backup.sh", "healthcheck.sh", "check-anomalies.sh"):
         path = ROOT / "scripts" / name
         assert path.exists()
         assert path.stat().st_mode & 0o111, f"{name} not executable"
@@ -50,6 +50,11 @@ def test_scripts_exist_executable_and_valid_posix_sh():
 
     health = (ROOT / "scripts" / "healthcheck.sh").read_text()
     assert "--max-redirs 0" not in health
+    assert "MAX_LATENCY_MS" in health
+    assert "time_total" in health
+
+    anomalies = (ROOT / "scripts" / "check-anomalies.sh").read_text()
+    assert "/api/monitoring/anomalies" in anomalies
 
 
 def test_prod_caddyfile_and_env_example_exist():
@@ -70,6 +75,8 @@ def test_prod_caddyfile_and_env_example_exist():
         "PRIVACY_CONTACT_EMAIL",
         "BACKUP_REMOTE",
         "BACKUP_AGE_PUBLIC_KEY",
+        "EXPECTED_COUNTRIES",
+        "MAX_LATENCY_MS",
     ):
         assert key in env
 

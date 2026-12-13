@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app import auth, repository
+from app.config import get_settings
 from app.db import get_connection
 
 router = APIRouter(prefix="/api")
@@ -95,12 +96,45 @@ def code_export(slug: str, format: str = "json", admin_user: str = Depends(auth.
     try:
         code = _code_or_404(conn, slug)
         rows = repository.export_scans(conn, code["id"])
+        daily = repository.export_daily(conn, code["id"]) if format == "json" else []
     finally:
         conn.close()
     if format == "json":
-        return JSONResponse({"slug": slug, "scans": rows})
+        return JSONResponse({"slug": slug, "scans": rows, "daily": daily})
     return StreamingResponse(
         _stream_csv(rows),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{slug}-scans.csv"'},
     )
+
+
+@router.get("/monitoring/anomalies")
+def monitoring_anomalies(
+    window_hours: int = Query(default=24, ge=1, le=168),
+    min_scans: int = Query(default=10, ge=1),
+    fallback_threshold: float = Query(default=0.3, gt=0.0, le=1.0),
+    foreign_threshold: float = Query(default=0.5, gt=0.0, le=1.0),
+    expected_countries: str | None = None,
+    admin_user: str = Depends(auth.require_admin),
+):
+    if expected_countries is not None:
+        countries = tuple(c.strip().upper() for c in expected_countries.split(",") if c.strip())
+    else:
+        countries = get_settings().expected_countries
+    conn = get_connection()
+    try:
+        alerts = repository.detect_anomalies(
+            conn,
+            window_hours=window_hours,
+            min_scans=min_scans,
+            fallback_threshold=fallback_threshold,
+            expected_countries=countries,
+            foreign_threshold=foreign_threshold,
+        )
+    finally:
+        conn.close()
+    return {
+        "status": "alert" if alerts else "ok",
+        "window_hours": window_hours,
+        "alerts": alerts,
+    }

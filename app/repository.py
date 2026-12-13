@@ -304,6 +304,82 @@ def export_scans(conn: sqlite3.Connection, code_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def export_daily(conn: sqlite3.Connection, code_id: int) -> list[dict]:
+    rows = conn.execute(
+        "SELECT day, scans, uniques, fallbacks FROM scan_daily WHERE code_id = ? ORDER BY day",
+        (code_id,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def detect_anomalies(
+    conn: sqlite3.Connection,
+    *,
+    window_hours: int = 24,
+    min_scans: int = 10,
+    fallback_threshold: float = 0.3,
+    expected_countries: tuple[str, ...] = (),
+    foreign_threshold: float = 0.5,
+) -> list[dict]:
+    cutoff = (datetime.now(UTC) - timedelta(hours=window_hours)).strftime("%Y-%m-%d %H:%M:%S")
+    alerts: list[dict] = []
+
+    fallback_rows = conn.execute(
+        "SELECT c.slug AS slug, COUNT(*) AS total_scans,"
+        " SUM(CASE WHEN s.outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
+        " FROM scans s JOIN codes c ON c.id = s.code_id"
+        " WHERE s.ts >= ? AND COALESCE(s.device_class, '') != 'bot'"
+        " GROUP BY s.code_id ORDER BY c.slug",
+        (cutoff,),
+    ).fetchall()
+    for row in fallback_rows:
+        total = row["total_scans"]
+        fallbacks = row["fallbacks"] or 0
+        if total >= min_scans and (fallbacks / total) >= fallback_threshold:
+            alerts.append(
+                {
+                    "type": "fallback_spike",
+                    "slug": row["slug"],
+                    "total_scans": total,
+                    "fallbacks": fallbacks,
+                    "fallback_ratio": round(fallbacks / total, 4),
+                }
+            )
+
+    expected = {c.upper() for c in expected_countries if c}
+    if expected:
+        country_rows = conn.execute(
+            "SELECT c.slug AS slug, UPPER(s.country) AS country, COUNT(*) AS n"
+            " FROM scans s JOIN codes c ON c.id = s.code_id"
+            " WHERE s.ts >= ? AND s.country IS NOT NULL"
+            " AND COALESCE(s.device_class, '') != 'bot'"
+            " GROUP BY s.code_id, UPPER(s.country) ORDER BY c.slug, n DESC",
+            (cutoff,),
+        ).fetchall()
+        by_slug: dict[str, list[tuple[str, int]]] = {}
+        for row in country_rows:
+            by_slug.setdefault(row["slug"], []).append((row["country"], row["n"]))
+        for slug, counts in by_slug.items():
+            geo_total = sum(n for _, n in counts)
+            foreign = [(cc, n) for cc, n in counts if cc not in expected]
+            foreign_total = sum(n for _, n in foreign)
+            if geo_total >= min_scans and (foreign_total / geo_total) >= foreign_threshold:
+                alerts.append(
+                    {
+                        "type": "foreign_country_spike",
+                        "slug": slug,
+                        "geo_scans": geo_total,
+                        "foreign_scans": foreign_total,
+                        "foreign_ratio": round(foreign_total / geo_total, 4),
+                        "top_foreign_countries": [
+                            {"country": cc, "n": n} for cc, n in foreign[:5]
+                        ],
+                    }
+                )
+
+    return alerts
+
+
 def purge_old_scans(conn: sqlite3.Connection, retention_days: int = 90) -> int:
     cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime(
         "%Y-%m-%d %H:%M:%S"
