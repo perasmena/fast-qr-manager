@@ -6,38 +6,42 @@ from app.db import SQLITE_BUSY_TIMEOUT_MS, get_connection
 from app.main import create_app
 
 
-def test_healthz():
-    client = TestClient(create_app())
-    response = client.get("/healthz")
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+def _client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "health.db"))
+    return TestClient(create_app())
 
 
-def test_unknown_slug_returns_404_with_privacy_link():
-    client = TestClient(create_app())
-    response = client.get("/q/doesnotexist")
-    assert response.status_code == 404
-    assert "/privacy" in response.text
+def test_healthz(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        response = client.get("/healthz")
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
 
 
-def test_privacy_page():
-    client = TestClient(create_app())
-    response = client.get("/privacy")
-    assert response.status_code == 200
+def test_unknown_slug_returns_404_with_privacy_link(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        response = client.get("/q/doesnotexist")
+        assert response.status_code == 404
+        assert "/privacy" in response.text
 
 
-def test_404_returns_json_for_api_and_html_otherwise():
-    client = TestClient(create_app())
+def test_privacy_page(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        response = client.get("/privacy")
+        assert response.status_code == 200
 
-    api_resp = client.get("/api/doesnotexist")
-    assert api_resp.status_code == 404
-    assert api_resp.headers["content-type"].startswith("application/json")
-    assert "detail" in api_resp.json()
 
-    web_resp = client.get("/doesnotexist")
-    assert web_resp.status_code == 404
-    assert web_resp.headers["content-type"].startswith("text/html")
-    assert "/privacy" in web_resp.text
+def test_404_returns_json_for_api_and_html_otherwise(tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        api_resp = client.get("/api/doesnotexist")
+        assert api_resp.status_code == 404
+        assert api_resp.headers["content-type"].startswith("application/json")
+        assert "detail" in api_resp.json()
+
+        web_resp = client.get("/doesnotexist")
+        assert web_resp.status_code == 404
+        assert web_resp.headers["content-type"].startswith("text/html")
+        assert "/privacy" in web_resp.text
 
 
 def test_sqlite_connection_pragmas(tmp_path, monkeypatch):
