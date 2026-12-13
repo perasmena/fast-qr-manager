@@ -10,7 +10,8 @@ from app.db import get_connection
 
 router = APIRouter(prefix="/api")
 
-CACHE_HEADERS = {"Cache-Control": "public, max-age=300"}
+CACHE_HEADERS = {"Cache-Control": "private, max-age=300"}
+PNG_PRINT_DPI = 300
 
 
 def _qr_payload(slug: str) -> str:
@@ -20,9 +21,11 @@ def _qr_payload(slug: str) -> str:
 def _render(slug: str, kind: str, scale: int) -> bytes:
     qr = segno.make(_qr_payload(slug), error="h")
     buf = io.BytesIO()
-    kwargs = {"border": 4, "scale": scale}
+    kwargs: dict = {"border": 4, "scale": scale}
     if kind == "svg":
         kwargs["xmldecl"] = False
+    elif kind == "png":
+        kwargs["dpi"] = PNG_PRINT_DPI
     qr.save(buf, kind=kind, **kwargs)
     return buf.getvalue()
 

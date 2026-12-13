@@ -11,10 +11,12 @@ from app.main import create_app
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "qr.db"))
     monkeypatch.setenv("SECRET_KEY", "test-secret")
+    monkeypatch.setenv("IP_HASH_SALT", "test-salt")
     monkeypatch.setenv("ADMIN_USER", "admin")
     monkeypatch.setenv("ADMIN_PASSWORD_HASH", auth.get_password_context().hash("s3cret"))
     monkeypatch.setenv("BASE_URL", "https://qr.example.com")
-    with TestClient(create_app()) as c:
+    auth._login_buckets.clear()
+    with TestClient(create_app(), base_url="https://testserver") as c:
         c.post("/admin/login", data={"username": "admin", "password": "s3cret"})
         yield c
 
@@ -39,6 +41,7 @@ def test_qr_svg_encodes_short_url_only(client):
     r = client.get(f"/api/codes/{slug}/qr.svg")
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/svg+xml"
+    assert r.headers["cache-control"] == "private, max-age=300"
     assert r.text.startswith("<svg")
     assert "elsewhere.example" not in r.text
     import io
@@ -54,7 +57,10 @@ def test_qr_png(client):
     r = client.get(f"/api/codes/{slug}/qr.png")
     assert r.status_code == 200
     assert r.headers["content-type"] == "image/png"
+    assert r.headers["cache-control"] == "private, max-age=300"
     assert r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    # Verify 300 DPI pHYs chunk is embedded (11811 px/m)
+    assert b"pHYs" in r.content
     assert client.get(f"/api/codes/{slug}/qr.png", params={"scale": 99}).status_code == 422
 
 
