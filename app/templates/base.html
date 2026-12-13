@@ -16,6 +16,7 @@
     .card { border: 1px solid #ddd; border-radius: 6px; padding: 1rem; }
     .muted { color: #666; }
     .flash { background: #e6f4e6; border: 1px solid #9c9; padding: .5rem; border-radius: 4px; }
+    .error { background: #fdeaea; border: 1px solid #d88; color: #700; padding: .5rem; border-radius: 4px; }
   </style>
 </head>
 <body>
@@ -23,7 +24,10 @@
     <strong>fast-qr-manager</strong>
     <a href="/admin/codes">Codes</a>
     <a href="/admin/codes/new">New code</a>
-    <form method="post" action="/admin/logout" style="display:inline"><button type="submit">Logout</button></form>
+    <form method="post" action="/admin/logout" style="display:inline">
+      {% if csrf %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endif %}
+      <button type="submit">Logout</button>
+    </form>
   </nav>
   {% if flash %}<p class="flash">{{ flash }}</p>{% endif %}
   {% block content %}{% endblock %}

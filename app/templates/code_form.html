@@ -1,22 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
+{% set vals = form_values if form_values is not none else code %}
 <h1>{{ 'Edit' if code else 'New' }} code{% if code %} — <code>{{ code.slug }}</code>{% endif %}</h1>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" action="{{ action }}">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   {% if not code %}
-  <label>Slug (optional, auto-generated if empty) <input type="text" name="slug" value=""></label>
+  <label>Slug (optional, auto-generated if empty) <input type="text" name="slug" value="{{ vals.slug or '' if vals else '' }}"></label>
   {% endif %}
-  <label>Destination URL * <input type="url" name="destination" required value="{{ code.destination if code else '' }}"></label>
-  <label>Fallback URL (used when expired/used) <input type="url" name="fallback_url" value="{{ code.fallback_url or '' if code else '' }}"></label>
-  <label>Title <input type="text" name="title" value="{{ code.title or '' if code else '' }}"></label>
-  <label>Page <input type="text" name="page" value="{{ code.page or '' if code else '' }}"></label>
-  <label>Campaign <input type="text" name="campaign" value="{{ code.campaign or '' if code else '' }}"></label>
-  <label>Notes <textarea name="notes">{{ code.notes or '' if code else '' }}</textarea></label>
-  <label>Valid from (UTC) <input type="text" name="valid_from" placeholder="2026-01-01T00:00:00Z" value="{{ code.valid_from or '' if code else '' }}"></label>
-  <label>Valid until (UTC) <input type="text" name="valid_until" placeholder="2026-12-31T23:59:59Z" value="{{ code.valid_until or '' if code else '' }}"></label>
-  <label>Scan cap (max scans that get the destination) <input type="number" name="scan_cap" min="1" value="{{ code.scan_cap or '' if code else '' }}"></label>
-  <label><input type="checkbox" name="one_time" {% if code and code.one_time %}checked{% endif %}> One-time per user</label>
-  <label><input type="checkbox" name="active" {% if not code or code.active %}checked{% endif %}> Active</label>
+  <label>Destination URL * <input type="url" name="destination" required value="{{ vals.destination or '' if vals else '' }}"></label>
+  <label>Fallback URL (used when expired/used) <input type="url" name="fallback_url" value="{{ vals.fallback_url or '' if vals else '' }}"></label>
+  <label>Title <input type="text" name="title" value="{{ vals.title or '' if vals else '' }}"></label>
+  <label>Page <input type="text" name="page" value="{{ vals.page or '' if vals else '' }}"></label>
+  <label>Campaign <input type="text" name="campaign" value="{{ vals.campaign or '' if vals else '' }}"></label>
+  <label>Notes <textarea name="notes">{{ vals.notes or '' if vals else '' }}</textarea></label>
+  <label>Valid from (UTC) <input type="text" name="valid_from" placeholder="2026-01-01T00:00:00Z" value="{{ vals.valid_from or '' if vals else '' }}"></label>
+  <label>Valid until (UTC) <input type="text" name="valid_until" placeholder="2026-12-31T23:59:59Z" value="{{ vals.valid_until or '' if vals else '' }}"></label>
+  <label>Scan cap (max scans that get the destination) <input type="number" name="scan_cap" min="1" value="{{ vals.scan_cap if vals and vals.scan_cap is not none else '' }}"></label>
+  <label><input type="checkbox" name="one_time" {% if vals and vals.one_time %}checked{% endif %}> One-time per user</label>
+  <label><input type="checkbox" name="active" {% if not vals or vals.active %}checked{% endif %}> Active</label>
   <button type="submit">Save</button>
 </form>
 {% endblock %}

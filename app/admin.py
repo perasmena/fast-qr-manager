@@ -107,8 +107,19 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
     settings = get_settings()
     ip = redirect._client_ip(request, settings.trusted_proxies)
     if auth.is_login_rate_limited(ip):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts"
+        )
     if not auth.verify_credentials(username, password):
+        if "text/html" in request.headers.get("accept", ""):
+            from app.admin_ui import templates
+
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {"error": "Invalid username or password"},
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
     auth.clear_login_rate_limit(ip)
     response = RedirectResponse("/admin/codes", status_code=302)
@@ -124,8 +135,15 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
 
 
 @web_router.post("/logout")
-def logout(request: Request) -> Response:
+async def logout(request: Request) -> Response:
     _check_same_origin(request)
+    try:
+        session = auth.read_session_data(request)
+    except HTTPException:
+        session = None
+    if session is not None:
+        form = await request.form()
+        auth.verify_csrf_token(session, form.get("csrf"))
     settings = get_settings()
     response = RedirectResponse("/admin/login", status_code=302)
     response.delete_cookie(

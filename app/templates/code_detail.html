@@ -22,10 +22,13 @@
 </div>
 <h2>Scans (last 90 days)</h2>
 <p>Total: {{ stats.totals.scans }} · Fallbacks/expired: {{ stats.totals.fallbacks }}</p>
-<svg width="600" height="120" viewBox="0 0 600 120">
+{% set chart_width = [600, stats.series|length * 20]|max %}
+<svg width="100%" height="120" viewBox="0 0 {{ chart_width }} 120" preserveAspectRatio="none">
   {% for point in stats.series %}
     {% set h = (point.scans / stats.max_scans * 100) if stats.max_scans else 0 %}
-    <rect x="{{ loop.index0 * 20 }}" y="{{ 110 - h }}" width="16" height="{{ h }}" fill="#369" title="{{ point.day }}: {{ point.scans }}"/>
+    <rect x="{{ loop.index0 * 20 }}" y="{{ 110 - h }}" width="16" height="{{ h }}" fill="#369">
+      <title>{{ point.day }}: {{ point.scans }}</title>
+    </rect>
   {% endfor %}
 </svg>
 <table>

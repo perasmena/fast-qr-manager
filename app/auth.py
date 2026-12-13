@@ -93,3 +93,26 @@ def read_session(request: Request) -> str:
 
 def require_admin(request: Request) -> str:
     return read_session(request)
+
+
+def _csrf_serializer() -> URLSafeTimedSerializer:
+    return URLSafeTimedSerializer(get_settings().secret_key, salt="fqm-csrf")
+
+
+def make_csrf_token(session: dict) -> str:
+    return _csrf_serializer().dumps({"u": session["u"], "sid": session.get("sid", "")})
+
+
+def verify_csrf_token(session: dict, token: str | None) -> None:
+    if not token:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid csrf token")
+    try:
+        decoded = _csrf_serializer().loads(token, max_age=SESSION_MAX_AGE)
+    except BadSignature:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid csrf token")
+    if not isinstance(decoded, dict):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid csrf token")
+    user_ok = secrets.compare_digest(str(decoded.get("u", "")), str(session["u"]))
+    sid_ok = secrets.compare_digest(str(decoded.get("sid", "")), str(session.get("sid", "")))
+    if not (user_ok and sid_ok):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="invalid csrf token")
