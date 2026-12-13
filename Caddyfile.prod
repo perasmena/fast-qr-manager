@@ -1,0 +1,9 @@
+[qr-domain]
+
+{
+	auto_https on
+}
+
+handle {
+	reverse_proxy app:8000
+}
