@@ -1,0 +1,283 @@
+import json
+import sqlite3
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+
+from app import admin, auth, repository
+from app.config import get_settings
+from app.db import get_connection
+from app.util import is_valid_slug
+
+router = APIRouter(prefix="/admin")
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+def _opt(value) -> str | None:
+    value = (value or "").strip()
+    return value or None
+
+
+def _session_or_redirect(request: Request) -> dict | RedirectResponse:
+    try:
+        return auth.read_session_data(request)
+    except HTTPException:
+        return RedirectResponse("/admin/login", status_code=302)
+
+
+def _parse_and_validate_code_form(form, *, is_create: bool) -> tuple[dict, str | None, str | None]:
+    raw_scan_cap = _opt(form.get("scan_cap"))
+    fields: dict = {
+        "destination": _opt(form.get("destination")),
+        "fallback_url": _opt(form.get("fallback_url")),
+        "title": _opt(form.get("title")),
+        "page": _opt(form.get("page")),
+        "campaign": _opt(form.get("campaign")),
+        "notes": _opt(form.get("notes")),
+        "valid_from": _opt(form.get("valid_from")),
+        "valid_until": _opt(form.get("valid_until")),
+        "scan_cap": None,
+        "one_time": 1 if form.get("one_time") == "on" else 0,
+        "active": 1 if form.get("active") == "on" else 0,
+    }
+    slug = _opt(form.get("slug")) if is_create else None
+
+    if not fields["destination"]:
+        return fields, slug, "destination is required"
+    try:
+        admin.validate_url(fields["destination"], "destination")
+        admin.validate_url(fields["fallback_url"], "fallback_url")
+        admin.validate_time_window(fields["valid_from"], fields["valid_until"])
+    except HTTPException as exc:
+        return fields, slug, str(exc.detail)
+
+    if is_create and slug is not None and not is_valid_slug(slug):
+        return fields, slug, "slug must be 3-64 lowercase alphanumeric characters or hyphens"
+
+    if raw_scan_cap is not None:
+        try:
+            cap_val = int(raw_scan_cap)
+        except ValueError:
+            return fields, slug, "scan_cap must be an integer >= 1"
+        if cap_val < 1:
+            return fields, slug, "scan_cap must be >= 1"
+        fields["scan_cap"] = cap_val
+
+    return fields, slug, None
+
+
+@router.get("/login", response_class=HTMLResponse)
+def login_page(request: Request):
+    try:
+        auth.read_session_data(request)
+        return RedirectResponse("/admin/codes", status_code=302)
+    except HTTPException:
+        return templates.TemplateResponse(request, "login.html", {"error": None})
+
+
+@router.get("/codes", response_class=HTMLResponse)
+def codes_list(request: Request, campaign: str | None = None, active: str | None = None):
+    session = _session_or_redirect(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    conn = get_connection()
+    try:
+        codes = repository.list_codes(
+            conn,
+            campaign=campaign or None,
+            active=None if active not in ("0", "1") else active == "1",
+        )
+    finally:
+        conn.close()
+    return templates.TemplateResponse(
+        request,
+        "codes_list.html",
+        {
+            "codes": codes,
+            "campaign": campaign,
+            "active": active,
+            "csrf": auth.make_csrf_token(session),
+            "flash": None,
+        },
+    )
+
+
+@router.get("/codes/new", response_class=HTMLResponse)
+def code_new(request: Request):
+    session = _session_or_redirect(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    return templates.TemplateResponse(
+        request,
+        "code_form.html",
+        {
+            "code": None,
+            "form_values": None,
+            "action": "/admin/codes",
+            "csrf": auth.make_csrf_token(session),
+            "error": None,
+            "flash": None,
+        },
+    )
+
+
+@router.post("/codes")
+async def code_create(request: Request):
+    session = auth.read_session_data(request)
+    form = await request.form()
+    auth.verify_csrf_token(session, form.get("csrf"))
+    fields, slug, error = _parse_and_validate_code_form(form, is_create=True)
+    if error:
+        return templates.TemplateResponse(
+            request,
+            "code_form.html",
+            {
+                "code": None,
+                "form_values": {**fields, "slug": slug or "", "scan_cap": form.get("scan_cap", "")},
+                "action": "/admin/codes",
+                "csrf": auth.make_csrf_token(session),
+                "error": error,
+                "flash": None,
+            },
+            status_code=422,
+        )
+    conn = get_connection()
+    try:
+        if slug:
+            fields["slug"] = slug
+            try:
+                new_slug = repository.create_code(conn, **fields)
+            except sqlite3.IntegrityError:
+                return templates.TemplateResponse(
+                    request,
+                    "code_form.html",
+                    {
+                        "code": None,
+                        "form_values": {**fields, "slug": slug},
+                        "action": "/admin/codes",
+                        "csrf": auth.make_csrf_token(session),
+                        "error": "slug already exists",
+                        "flash": None,
+                    },
+                    status_code=409,
+                )
+        else:
+            new_slug = None
+            for _ in range(5):
+                try:
+                    new_slug = repository.create_code(conn, **fields)
+                    break
+                except sqlite3.IntegrityError:
+                    continue
+            if new_slug is None:
+                raise HTTPException(status_code=409, detail="failed to allocate unique slug")
+        repository.log_audit(conn, session["u"], "create", new_slug, json.dumps(fields))
+    finally:
+        conn.close()
+    return RedirectResponse(f"/admin/codes/{new_slug}", status_code=303)
+
+
+@router.get("/codes/{slug}", response_class=HTMLResponse)
+def code_detail(request: Request, slug: str):
+    session = _session_or_redirect(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    conn = get_connection()
+    try:
+        code = repository.get_code_by_slug(conn, slug)
+        if code is None:
+            raise HTTPException(status_code=404, detail="code not found")
+        stats = repository.stats_for_code(conn, code["id"])
+        totals = {
+            "scans": sum(p["scans"] for p in stats["series"]),
+            "fallbacks": sum(p["fallbacks"] for p in stats["series"]),
+        }
+        max_scans = max((p["scans"] for p in stats["series"]), default=0)
+    finally:
+        conn.close()
+    return templates.TemplateResponse(
+        request,
+        "code_detail.html",
+        {
+            "code": code,
+            "stats": {**stats, "totals": totals, "max_scans": max_scans},
+            "csrf": auth.make_csrf_token(session),
+            "base_url": get_settings().base_url,
+            "flash": None,
+        },
+    )
+
+
+@router.get("/codes/{slug}/edit", response_class=HTMLResponse)
+def code_edit(request: Request, slug: str):
+    session = _session_or_redirect(request)
+    if isinstance(session, RedirectResponse):
+        return session
+    conn = get_connection()
+    try:
+        code = repository.get_code_by_slug(conn, slug)
+        if code is None:
+            raise HTTPException(status_code=404, detail="code not found")
+    finally:
+        conn.close()
+    return templates.TemplateResponse(
+        request,
+        "code_form.html",
+        {
+            "code": code,
+            "form_values": None,
+            "action": f"/admin/codes/{slug}",
+            "csrf": auth.make_csrf_token(session),
+            "error": None,
+            "flash": None,
+        },
+    )
+
+
+@router.post("/codes/{slug}")
+async def code_update(request: Request, slug: str):
+    session = auth.read_session_data(request)
+    form = await request.form()
+    auth.verify_csrf_token(session, form.get("csrf"))
+    fields, _, error = _parse_and_validate_code_form(form, is_create=False)
+    conn = get_connection()
+    try:
+        code = repository.get_code_by_slug(conn, slug)
+        if code is None:
+            raise HTTPException(status_code=404, detail="code not found")
+        if error:
+            return templates.TemplateResponse(
+                request,
+                "code_form.html",
+                {
+                    "code": code,
+                    "form_values": {**fields, "scan_cap": form.get("scan_cap", "")},
+                    "action": f"/admin/codes/{slug}",
+                    "csrf": auth.make_csrf_token(session),
+                    "error": error,
+                    "flash": None,
+                },
+                status_code=422,
+            )
+        repository.update_code(conn, slug, **fields)
+        repository.log_audit(conn, session["u"], "update", slug, json.dumps(fields))
+    finally:
+        conn.close()
+    return RedirectResponse(f"/admin/codes/{slug}", status_code=303)
+
+
+@router.post("/codes/{slug}/delete")
+async def code_delete(request: Request, slug: str):
+    session = auth.read_session_data(request)
+    form = await request.form()
+    auth.verify_csrf_token(session, form.get("csrf"))
+    conn = get_connection()
+    try:
+        if not repository.delete_code(conn, slug):
+            raise HTTPException(status_code=404, detail="code not found")
+        repository.log_audit(conn, session["u"], "delete", slug, None)
+    finally:
+        conn.close()
+    return RedirectResponse("/admin/codes", status_code=303)

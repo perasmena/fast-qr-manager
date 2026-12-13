@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from app import auth, redirect, repository
@@ -14,13 +14,6 @@ from app.util import is_valid_slug
 
 api_router = APIRouter(prefix="/api")
 web_router = APIRouter(prefix="/admin")
-
-LOGIN_HTML = (
-    "<h1>Login</h1><form method='post' action='/admin/login'>"
-    "<input name='username' placeholder='username'>"
-    "<input name='password' type='password' placeholder='password'>"
-    "<button type='submit'>Login</button></form>"
-)
 
 
 class CodeCreate(BaseModel):
@@ -109,20 +102,24 @@ def _check_same_origin(request: Request) -> None:
     }
     if origin.rstrip("/").lower() not in allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="cross-origin request")
-
-
-@web_router.get("/login", response_class=HTMLResponse)
-def login_page() -> HTMLResponse:
-    return HTMLResponse(LOGIN_HTML)
-
-
 @web_router.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
     settings = get_settings()
     ip = redirect._client_ip(request, settings.trusted_proxies)
     if auth.is_login_rate_limited(ip):
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts")
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts"
+        )
     if not auth.verify_credentials(username, password):
+        if "text/html" in request.headers.get("accept", ""):
+            from app.admin_ui import templates
+
+            return templates.TemplateResponse(
+                request,
+                "login.html",
+                {"error": "Invalid username or password"},
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
     auth.clear_login_rate_limit(ip)
     response = RedirectResponse("/admin/codes", status_code=302)
@@ -138,8 +135,15 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
 
 
 @web_router.post("/logout")
-def logout(request: Request) -> Response:
+async def logout(request: Request) -> Response:
     _check_same_origin(request)
+    try:
+        session = auth.read_session_data(request)
+    except HTTPException:
+        session = None
+    if session is not None:
+        form = await request.form()
+        auth.verify_csrf_token(session, form.get("csrf"))
     settings = get_settings()
     response = RedirectResponse("/admin/login", status_code=302)
     response.delete_cookie(

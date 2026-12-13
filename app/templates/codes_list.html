@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>QR codes</h1>
+<form method="get" action="/admin/codes">
+  <label>Campaign <input type="text" name="campaign" value="{{ campaign or '' }}"></label>
+  <label>Active
+    <select name="active">
+      <option value="">any</option>
+      <option value="1" {% if active == '1' %}selected{% endif %}>yes</option>
+      <option value="0" {% if active == '0' %}selected{% endif %}>no</option>
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+</form>
+<table>
+  <tr><th>Slug</th><th>Title</th><th>Campaign</th><th>Page</th><th>Active</th><th>Destination</th><th></th></tr>
+  {% for code in codes %}
+  <tr>
+    <td><code>{{ code.slug }}</code></td>
+    <td>{{ code.title or '' }}</td>
+    <td>{{ code.campaign or '' }}</td>
+    <td>{{ code.page or '' }}</td>
+    <td>{{ 'yes' if code.active else 'no' }}</td>
+    <td class="muted">{{ code.destination }}</td>
+    <td><a href="/admin/codes/{{ code.slug }}">open</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endblock %}

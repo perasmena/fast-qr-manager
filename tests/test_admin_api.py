@@ -49,7 +49,10 @@ def test_login_flow(client):
         ).status_code
         == 403
     )
-    client.post("/admin/logout", follow_redirects=False)
+    import re
+
+    csrf = re.search(r'name="csrf" value="([^"]+)"', client.get("/admin/codes").text).group(1)
+    client.post("/admin/logout", data={"csrf": csrf}, follow_redirects=False)
     assert client.get("/api/codes").status_code == 401
 
 

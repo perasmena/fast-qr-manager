@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from app import admin, jobs, migrations, qr_render, redirect, stats
+from app import admin, admin_ui, jobs, migrations, qr_render, redirect, stats
 from app.config import get_settings, warn_insecure_defaults
 from app.db import get_connection
 
@@ -30,6 +30,7 @@ def create_app() -> FastAPI:
     app.include_router(redirect.router)
     app.include_router(admin.api_router)
     app.include_router(admin.web_router)
+    app.include_router(admin_ui.router)
     app.include_router(qr_render.router)
     app.include_router(stats.router)
 
