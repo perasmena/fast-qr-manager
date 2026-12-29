@@ -9,6 +9,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    mem_limit: 512m
+    pids_limit: 128
     volumes:
       - data:/srv/app/data
       - ./geoip:/srv/app/geoip:ro
@@ -33,6 +35,8 @@ services:
       - NET_BIND_SERVICE
     security_opt:
       - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
     ports:
       - "80:80"
       - "443:443"

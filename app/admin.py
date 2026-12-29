@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from app import auth, csv_import, redirect, repository
 from app.config import get_settings
 from app.db import get_connection
-from app.util import is_valid_slug
+from app.util import hash_ip, is_valid_slug
 
 api_router = APIRouter(prefix="/api")
 web_router = APIRouter(prefix="/admin")
@@ -162,6 +162,18 @@ async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
     return bytes(buf)
 
 
+def _log_auth_audit(action: str, username: str, ip: str, settings) -> None:
+    conn = get_connection()
+    try:
+        db_salt = repository.get_ip_hash_salt(conn, "")
+        detail = json.dumps(
+            {"ip_hash": hash_ip(db_salt, ip, pepper=settings.ip_hash_salt) if ip else None}
+        )
+        repository.log_audit(conn, username[:MAX_SHORT_TEXT] or "unknown", action, None, detail)
+    finally:
+        conn.close()
+
+
 @web_router.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
     _check_same_origin(request)
@@ -172,6 +184,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts"
         )
     if not auth.verify_credentials(username, password):
+        _log_auth_audit("login_failure", username, ip, settings)
         if "text/html" in request.headers.get("accept", ""):
             from app.admin_ui import templates
 
@@ -183,6 +196,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
             )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
     auth.clear_login_rate_limit(ip, username)
+    _log_auth_audit("login_success", username, ip, settings)
     response = RedirectResponse("/admin/codes", status_code=302)
     response.set_cookie(
         auth.session_cookie_name(),
@@ -199,6 +213,7 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
 @web_router.post("/logout")
 async def logout(request: Request) -> Response:
     _check_same_origin(request)
+    settings = get_settings()
     try:
         session = auth.read_session_data(request)
     except HTTPException:
@@ -207,7 +222,8 @@ async def logout(request: Request) -> Response:
         form = await request.form()
         auth.verify_csrf_token(session, form.get("csrf"))
         auth.revoke_session(session)
-    settings = get_settings()
+        ip = redirect._client_ip(request, settings.trusted_proxies)
+        _log_auth_audit("logout", str(session["u"]), ip, settings)
     response = RedirectResponse("/admin/login", status_code=302)
     response.delete_cookie(
         auth.session_cookie_name(),
@@ -348,8 +364,12 @@ def update_code(
             fields["valid_until"] if "valid_until" in fields else existing["valid_until"]
         )
         validate_time_window(effective_from, effective_until)
+        existing_dict = dict(existing)
+        previous = {k: existing_dict[k] for k in fields if k in existing_dict}
         repository.update_code(conn, slug, **fields)
-        repository.log_audit(conn, admin_user, "update", slug, json.dumps(fields))
+        repository.log_audit(
+            conn, admin_user, "update", slug, json.dumps({**fields, "previous": previous})
+        )
         return dict(repository.get_code_by_slug(conn, slug))
     finally:
         conn.close()
@@ -364,9 +384,16 @@ def delete_code(
     _check_same_origin(request)
     conn = get_connection()
     try:
-        if not repository.delete_code(conn, slug):
+        existing = repository.get_code_by_slug(conn, slug)
+        if existing is None or not repository.delete_code(conn, slug):
             raise HTTPException(status_code=404, detail="code not found")
-        repository.log_audit(conn, admin_user, "delete", slug, None)
+        repository.log_audit(
+            conn,
+            admin_user,
+            "delete",
+            slug,
+            json.dumps({"destination": existing["destination"], "campaign": existing["campaign"]}),
+        )
         return {"deleted": slug}
     finally:
         conn.close()

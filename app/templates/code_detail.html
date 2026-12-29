@@ -39,8 +39,8 @@
   <tr><td>{{ point.day }}</td><td>{{ point.scans }}</td><td>{{ point.uniques }}</td><td>{{ point.fallbacks }}</td></tr>
   {% endfor %}
 </table>
-<div class="row" style="margin-top: 1.5rem;">
-  <div class="card" style="flex: 1;">
+<div class="row mt-lg">
+  <div class="card flex-1">
     <h3>Top countries</h3>
     <table>
       <tr><th>Country</th><th>Scans</th></tr>
@@ -51,7 +51,7 @@
       {% endfor %}
     </table>
   </div>
-  <div class="card" style="flex: 1;">
+  <div class="card flex-1">
     <h3>Devices</h3>
     <table>
       <tr><th>Device</th><th>Scans</th></tr>
@@ -62,7 +62,7 @@
       {% endfor %}
     </table>
   </div>
-  <div class="card" style="flex: 1;">
+  <div class="card flex-1">
     <h3>Outcomes</h3>
     <table>
       <tr><th>Outcome</th><th>Scans</th></tr>
@@ -74,7 +74,7 @@
     </table>
   </div>
 </div>
-<form method="post" action="/admin/codes/{{ code.slug }}/delete" style="margin-top: 1.5rem;">
+<form method="post" action="/admin/codes/{{ code.slug }}/delete" class="mt-lg">
   <input type="hidden" name="csrf" value="{{ csrf }}">
   <button type="submit">Delete code</button>
 </form>

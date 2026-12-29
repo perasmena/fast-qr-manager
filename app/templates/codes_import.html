@@ -23,10 +23,10 @@
 {% endif %}
 
 {% if errors %}
-<div class="error" style="margin-top: 1rem;">
+<div class="error mt-md">
   <strong>Validation failed — no codes were imported ({{ errors|length }} error{{ 's' if errors|length != 1 else '' }}):</strong>
 </div>
-<table style="margin-top: .5rem;">
+<table class="mt-sm">
   <tr><th>Row</th><th>Field</th><th>Message</th></tr>
   {% for err in errors %}
   <tr><td>{{ err.row }}</td><td><code>{{ err.field }}</code></td><td>{{ err.message }}</td></tr>
@@ -48,6 +48,6 @@
     </select>
   </label>
   <label><input type="checkbox" name="dry_run" value="1" {% if dry_run %}checked{% endif %}> Dry run (validate only, do not write to database)</label>
-  <button type="submit" style="margin-top: 1rem;">Import</button>
+  <button type="submit" class="mt-md">Import</button>
 </form>
 {% endblock %}

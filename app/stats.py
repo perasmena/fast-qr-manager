@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 import re
 from datetime import date
 
@@ -100,6 +101,7 @@ def code_export(slug: str, format: str = "json", admin_user: str = Depends(auth.
     try:
         code = _code_or_404(conn, slug)
         code_id = code["id"]
+        repository.log_audit(conn, admin_user, "export", slug, json.dumps({"format": format}))
         if format == "json":
             rows = repository.export_scans(conn, code_id)
             daily = repository.export_daily(conn, code_id)

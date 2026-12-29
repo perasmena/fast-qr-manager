@@ -8,7 +8,7 @@
   <a href="/api/codes/{{ code.slug }}/export?format=json">Export JSON</a>
 </p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
-<form method="get" action="/admin/codes/{{ code.slug }}/stats" class="row" style="align-items: end; margin-bottom: 1rem;">
+<form method="get" action="/admin/codes/{{ code.slug }}/stats" class="row row-end">
   <label>From (YYYY-MM-DD) <input type="text" name="from" placeholder="2026-01-01" value="{{ from_day or '' }}"></label>
   <label>To (YYYY-MM-DD) <input type="text" name="to" placeholder="2026-12-31" value="{{ to_day or '' }}"></label>
   <label><input type="checkbox" name="exclude_bots" value="1" {% if exclude_bots %}checked{% endif %}> Exclude bots</label>
@@ -33,8 +33,8 @@
   <tr><td colspan="4" class="muted">No scans in range</td></tr>
   {% endfor %}
 </table>
-<div class="row" style="margin-top: 1.5rem;">
-  <div class="card" style="flex: 1;">
+<div class="row mt-lg">
+  <div class="card flex-1">
     <h2>Top countries</h2>
     <table>
       <tr><th>Country</th><th>Scans</th></tr>
@@ -45,7 +45,7 @@
       {% endfor %}
     </table>
   </div>
-  <div class="card" style="flex: 1;">
+  <div class="card flex-1">
     <h2>Devices</h2>
     <table>
       <tr><th>Device</th><th>Scans</th></tr>
@@ -56,7 +56,7 @@
       {% endfor %}
     </table>
   </div>
-  <div class="card" style="flex: 1;">
+  <div class="card flex-1">
     <h2>Outcomes</h2>
     <table>
       <tr><th>Outcome</th><th>Scans</th></tr>
