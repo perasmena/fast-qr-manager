@@ -26,6 +26,18 @@ def test_prod_compose_parses_and_has_required_services():
     assert "logging" in services["app"]
     assert "logging" in services["caddy"]
 
+    # Container hardening and no secret sprawl into internet-facing caddy
+    assert "env_file" not in services["caddy"]
+    assert services["app"]["read_only"] is True
+    assert "ALL" in services["app"]["cap_drop"]
+    assert "no-new-privileges:true" in services["app"]["security_opt"]
+    assert "ALL" in services["caddy"]["cap_drop"]
+    assert "no-new-privileges:true" in services["caddy"]["security_opt"]
+
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "USER appuser" in dockerfile
+    assert "--no-access-log" in dockerfile
+
 
 def test_dev_compose_parses():
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
@@ -55,6 +67,10 @@ def test_scripts_exist_executable_and_valid_posix_sh():
 
     anomalies = (ROOT / "scripts" / "check-anomalies.sh").read_text()
     assert "/api/monitoring/anomalies" in anomalies
+    assert "MONITORING_TOKEN" in anomalies
+
+    geoip_script = (ROOT / "scripts" / "fetch-geoip.sh").read_text()
+    assert "--no-same-owner" in geoip_script
 
 
 def test_prod_caddyfile_and_env_example_exist():
@@ -62,6 +78,8 @@ def test_prod_caddyfile_and_env_example_exist():
     assert caddyfile
     assert "auto_https on" not in caddyfile
     assert "reverse_proxy app:8000" in caddyfile
+    assert "request_body" in caddyfile
+    assert "max_size" in caddyfile
     assert caddyfile.count("{") == caddyfile.count("}")
 
     env = (ROOT / ".env.prod.example").read_text()
@@ -77,6 +95,8 @@ def test_prod_caddyfile_and_env_example_exist():
         "BACKUP_AGE_PUBLIC_KEY",
         "EXPECTED_COUNTRIES",
         "MAX_LATENCY_MS",
+        "MONITORING_TOKEN",
+        "TRUSTED_PROXIES",
     ):
         assert key in env
 

@@ -92,6 +92,7 @@ def _parse_and_validate_code_form(form, *, is_create: bool) -> tuple[dict, str |
     try:
         admin.validate_url(fields["destination"], "destination")
         admin.validate_url(fields["fallback_url"], "fallback_url")
+        admin.validate_text_lengths(fields)
         admin.validate_time_window(fields["valid_from"], fields["valid_until"])
     except HTTPException as exc:
         return fields, slug, str(exc.detail)

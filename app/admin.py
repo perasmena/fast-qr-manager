@@ -16,14 +16,19 @@ api_router = APIRouter(prefix="/api")
 web_router = APIRouter(prefix="/admin")
 
 
+MAX_URL_LENGTH = 2048
+MAX_SHORT_TEXT = 200
+MAX_NOTES_TEXT = 4000
+
+
 class CodeCreate(BaseModel):
     destination: str
     slug: str | None = None
     fallback_url: str | None = None
-    title: str | None = None
-    page: str | None = None
-    campaign: str | None = None
-    notes: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    page: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    campaign: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_TEXT)
     active: bool = True
     valid_from: str | None = None
     valid_until: str | None = None
@@ -34,10 +39,10 @@ class CodeCreate(BaseModel):
 class CodeUpdate(BaseModel):
     destination: str | None = None
     fallback_url: str | None = None
-    title: str | None = None
-    page: str | None = None
-    campaign: str | None = None
-    notes: str | None = None
+    title: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    page: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    campaign: str | None = Field(default=None, max_length=MAX_SHORT_TEXT)
+    notes: str | None = Field(default=None, max_length=MAX_NOTES_TEXT)
     active: bool | None = None
     valid_from: str | None = None
     valid_until: str | None = None
@@ -48,16 +53,40 @@ class CodeUpdate(BaseModel):
 def validate_url(value: str | None, field: str) -> None:
     if value is None:
         return
+    if len(value) > MAX_URL_LENGTH:
+        raise HTTPException(
+            status_code=422, detail=f"{field} exceeds {MAX_URL_LENGTH} character limit"
+        )
     if any(ch.isspace() for ch in value):
         raise HTTPException(status_code=422, detail=f"{field} must not contain whitespace")
     parsed = urlparse(value)
     if not parsed.hostname:
         raise HTTPException(status_code=422, detail=f"{field} must be an absolute https URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise HTTPException(status_code=422, detail=f"{field} must not contain credentials")
     if parsed.scheme == "https":
         return
-    if parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1"):
+    if (
+        parsed.scheme == "http"
+        and parsed.hostname in ("localhost", "127.0.0.1")
+        and not get_settings().base_url.startswith("https://")
+    ):
         return
     raise HTTPException(status_code=422, detail=f"{field} must be an absolute https URL")
+
+
+def validate_text_lengths(fields: dict) -> None:
+    for name in ("title", "page", "campaign"):
+        val = fields.get(name)
+        if isinstance(val, str) and len(val) > MAX_SHORT_TEXT:
+            raise HTTPException(
+                status_code=422, detail=f"{name} exceeds {MAX_SHORT_TEXT} character limit"
+            )
+    notes = fields.get("notes")
+    if isinstance(notes, str) and len(notes) > MAX_NOTES_TEXT:
+        raise HTTPException(
+            status_code=422, detail=f"notes exceeds {MAX_NOTES_TEXT} character limit"
+        )
 
 
 def validate_dt(value: str | None, field: str) -> datetime | None:
@@ -83,6 +112,7 @@ def _code_fields(model: BaseModel, *, is_update: bool = False) -> dict:
         raise HTTPException(status_code=422, detail="destination cannot be null")
     for field in ("destination", "fallback_url"):
         validate_url(data.get(field), field)
+    validate_text_lengths(data)
     validate_time_window(data.get("valid_from"), data.get("valid_until"))
     return {k: v for k, v in data.items() if k in repository.CODE_FIELDS}
 
@@ -93,20 +123,51 @@ def _origin_of(url: str) -> str:
 
 
 def _check_same_origin(request: Request) -> None:
-    origin = request.headers.get("origin")
-    if not origin:
-        return
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site and fetch_site.strip().lower() not in ("same-origin", "none"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="cross-site request")
     allowed = {
         _origin_of(get_settings().base_url),
         _origin_of(str(request.base_url)),
     }
-    if origin.rstrip("/").lower() not in allowed:
+    origin = request.headers.get("origin")
+    if origin:
+        if origin.rstrip("/").lower() not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="cross-origin request"
+            )
+        return
+    referer = request.headers.get("referer")
+    if referer and _origin_of(referer) not in allowed:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="cross-origin request")
+
+
+async def _read_bounded_body(request: Request, max_bytes: int) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > max_bytes:
+                raise HTTPException(
+                    status_code=413, detail=f"CSV payload exceeds {max_bytes} byte limit"
+                )
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid Content-Length header")
+    buf = bytearray()
+    async for chunk in request.stream():
+        buf.extend(chunk)
+        if len(buf) > max_bytes:
+            raise HTTPException(
+                status_code=413, detail=f"CSV payload exceeds {max_bytes} byte limit"
+            )
+    return bytes(buf)
+
+
 @web_router.post("/login")
 def login(request: Request, username: str = Form(...), password: str = Form(...)):
+    _check_same_origin(request)
     settings = get_settings()
     ip = redirect._client_ip(request, settings.trusted_proxies)
-    if auth.is_login_rate_limited(ip):
+    if auth.is_login_rate_limited(ip, username):
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="too many attempts"
         )
@@ -121,12 +182,13 @@ def login(request: Request, username: str = Form(...), password: str = Form(...)
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
-    auth.clear_login_rate_limit(ip)
+    auth.clear_login_rate_limit(ip, username)
     response = RedirectResponse("/admin/codes", status_code=302)
     response.set_cookie(
-        auth.SESSION_COOKIE,
+        auth.session_cookie_name(),
         auth.make_session_cookie(username),
         max_age=auth.SESSION_MAX_AGE,
+        path="/",
         httponly=True,
         samesite="lax",
         secure=settings.base_url.startswith("https://"),
@@ -144,10 +206,12 @@ async def logout(request: Request) -> Response:
     if session is not None:
         form = await request.form()
         auth.verify_csrf_token(session, form.get("csrf"))
+        auth.revoke_session(session)
     settings = get_settings()
     response = RedirectResponse("/admin/login", status_code=302)
     response.delete_cookie(
-        auth.SESSION_COOKIE,
+        auth.session_cookie_name(),
+        path="/",
         httponly=True,
         samesite="lax",
         secure=settings.base_url.startswith("https://"),
@@ -156,7 +220,12 @@ async def logout(request: Request) -> Response:
 
 
 @api_router.post("/codes", status_code=201)
-def create_code(payload: CodeCreate, admin_user: str = Depends(auth.require_admin)):
+def create_code(
+    request: Request,
+    payload: CodeCreate,
+    admin_user: str = Depends(auth.require_admin),
+):
+    _check_same_origin(request)
     fields = _code_fields(payload)
     slug = payload.slug
     if slug is not None and not is_valid_slug(slug):
@@ -214,6 +283,7 @@ async def bulk_import_codes(
     dry_run: bool = False,
     admin_user: str = Depends(auth.require_admin),
 ):
+    _check_same_origin(request)
     content_type = request.headers.get("content-type", "").lower()
     if content_type.startswith("multipart/form-data"):
         form = await request.form()
@@ -222,7 +292,7 @@ async def bulk_import_codes(
             raise HTTPException(status_code=422, detail="missing 'file' upload")
         raw_bytes = await upload.read(csv_import.MAX_CSV_BYTES + 1)
     else:
-        raw_bytes = await request.body()
+        raw_bytes = await _read_bounded_body(request, csv_import.MAX_CSV_BYTES)
 
     conn = get_connection()
     try:
@@ -260,7 +330,13 @@ def get_code(slug: str, admin_user: str = Depends(auth.require_admin)):
 
 
 @api_router.patch("/codes/{slug}")
-def update_code(slug: str, payload: CodeUpdate, admin_user: str = Depends(auth.require_admin)):
+def update_code(
+    request: Request,
+    slug: str,
+    payload: CodeUpdate,
+    admin_user: str = Depends(auth.require_admin),
+):
+    _check_same_origin(request)
     fields = _code_fields(payload, is_update=True)
     conn = get_connection()
     try:
@@ -280,7 +356,12 @@ def update_code(slug: str, payload: CodeUpdate, admin_user: str = Depends(auth.r
 
 
 @api_router.delete("/codes/{slug}")
-def delete_code(slug: str, admin_user: str = Depends(auth.require_admin)):
+def delete_code(
+    request: Request,
+    slug: str,
+    admin_user: str = Depends(auth.require_admin),
+):
+    _check_same_origin(request)
     conn = get_connection()
     try:
         if not repository.delete_code(conn, slug):

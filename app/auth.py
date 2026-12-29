@@ -1,3 +1,4 @@
+import ipaddress
 import secrets
 import threading
 import time
@@ -5,18 +6,44 @@ import time
 from fastapi import HTTPException, Request, status
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
+from app import repository
 from app.config import get_settings
+from app.db import get_connection
 
 SESSION_COOKIE = "fqm_session"
+HOST_SESSION_COOKIE = "__Host-fqm_session"
 SESSION_MAX_AGE = 8 * 3600
+
+MAX_USERNAME_CHARS = 128
+MAX_PASSWORD_BYTES = 1024
 
 LOGIN_RATE_LIMIT_REQUESTS = 10
 LOGIN_RATE_LIMIT_WINDOW_SECONDS = 60.0
 LOGIN_RATE_LIMIT_MAX_BUCKETS = 10_000
 
+ACCOUNT_LOGIN_RATE_LIMIT_REQUESTS = 20
+ACCOUNT_LOGIN_RATE_LIMIT_WINDOW_SECONDS = 300.0
+
 _pwd_context = None
 _login_buckets_lock = threading.Lock()
 _login_buckets: dict[str, tuple[float, int]] = {}
+_account_login_buckets: dict[str, tuple[float, int]] = {}
+
+
+def session_cookie_name() -> str:
+    return HOST_SESSION_COOKIE if get_settings().base_url.startswith("https://") else SESSION_COOKIE
+
+
+def rate_limit_key(ip: str) -> str:
+    if not ip:
+        return ""
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        return str(ipaddress.IPv6Network(f"{addr}/64", strict=False))
+    return str(addr)
 
 
 def _serializer() -> URLSafeTimedSerializer:
@@ -32,35 +59,67 @@ def get_password_context():
     return _pwd_context
 
 
-def is_login_rate_limited(ip: str) -> bool:
+def _consume_bucket(
+    buckets: dict[str, tuple[float, int]],
+    key: str,
+    limit: int,
+    window_seconds: float,
+    max_buckets: int,
+    now: float,
+) -> bool:
+    if len(buckets) >= max_buckets:
+        stale = [k for k, (start, _) in buckets.items() if now - start >= window_seconds]
+        for k in stale:
+            del buckets[k]
+        if len(buckets) >= max_buckets and key not in buckets:
+            del buckets[next(iter(buckets))]
+    window_start, count = buckets.get(key, (now, 0))
+    if now - window_start >= window_seconds:
+        window_start, count = now, 0
+    count += 1
+    buckets[key] = (window_start, count)
+    return count > limit
+
+
+def is_login_rate_limited(ip: str, username: str | None = None) -> bool:
     now = time.monotonic()
+    ip_key = rate_limit_key(ip)
     with _login_buckets_lock:
-        if len(_login_buckets) >= LOGIN_RATE_LIMIT_MAX_BUCKETS:
-            stale = [
-                key
-                for key, (start, _) in _login_buckets.items()
-                if now - start >= LOGIN_RATE_LIMIT_WINDOW_SECONDS
-            ]
-            for key in stale:
-                del _login_buckets[key]
-            if len(_login_buckets) >= LOGIN_RATE_LIMIT_MAX_BUCKETS and ip not in _login_buckets:
-                del _login_buckets[next(iter(_login_buckets))]
-        window_start, count = _login_buckets.get(ip, (now, 0))
-        if now - window_start >= LOGIN_RATE_LIMIT_WINDOW_SECONDS:
-            window_start, count = now, 0
-        count += 1
-        _login_buckets[ip] = (window_start, count)
-        return count > LOGIN_RATE_LIMIT_REQUESTS
+        ip_limited = _consume_bucket(
+            _login_buckets,
+            ip_key,
+            LOGIN_RATE_LIMIT_REQUESTS,
+            LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+            LOGIN_RATE_LIMIT_MAX_BUCKETS,
+            now,
+        )
+        acct_limited = False
+        if username is not None:
+            acct_key = username[:MAX_USERNAME_CHARS].lower()
+            acct_limited = _consume_bucket(
+                _account_login_buckets,
+                acct_key,
+                ACCOUNT_LOGIN_RATE_LIMIT_REQUESTS,
+                ACCOUNT_LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+                LOGIN_RATE_LIMIT_MAX_BUCKETS,
+                now,
+            )
+        return ip_limited or acct_limited
 
 
-def clear_login_rate_limit(ip: str) -> None:
+def clear_login_rate_limit(ip: str, username: str | None = None) -> None:
+    ip_key = rate_limit_key(ip)
     with _login_buckets_lock:
-        _login_buckets.pop(ip, None)
+        _login_buckets.pop(ip_key, None)
+        if username is not None:
+            _account_login_buckets.pop(username[:MAX_USERNAME_CHARS].lower(), None)
 
 
 def verify_credentials(username: str, password: str) -> bool:
     settings = get_settings()
     if not settings.admin_password_hash:
+        return False
+    if len(username) > MAX_USERNAME_CHARS or len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
         return False
     user_ok = secrets.compare_digest(username, settings.admin_user)
     try:
@@ -71,11 +130,28 @@ def verify_credentials(username: str, password: str) -> bool:
 
 
 def make_session_cookie(username: str) -> str:
-    return _serializer().dumps({"u": username, "sid": secrets.token_urlsafe(16)})
+    sid = secrets.token_urlsafe(24)
+    conn = get_connection()
+    try:
+        repository.create_session(conn, sid, username, SESSION_MAX_AGE)
+    finally:
+        conn.close()
+    return _serializer().dumps({"u": username, "sid": sid})
+
+
+def revoke_session(session: dict) -> None:
+    sid = session.get("sid")
+    if not sid:
+        return
+    conn = get_connection()
+    try:
+        repository.revoke_session(conn, str(sid))
+    finally:
+        conn.close()
 
 
 def read_session_data(request: Request) -> dict:
-    raw = request.cookies.get(SESSION_COOKIE)
+    raw = request.cookies.get(session_cookie_name())
     if not raw:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication required"
@@ -83,6 +159,15 @@ def read_session_data(request: Request) -> dict:
     try:
         data = _serializer().loads(raw, max_age=SESSION_MAX_AGE)
     except BadSignature:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid session")
+    if not isinstance(data, dict) or not data.get("u") or not data.get("sid"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid session")
+    conn = get_connection()
+    try:
+        active = repository.is_session_active(conn, str(data["sid"]), str(data["u"]))
+    finally:
+        conn.close()
+    if not active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid session")
     return data
 
@@ -93,6 +178,19 @@ def read_session(request: Request) -> str:
 
 def require_admin(request: Request) -> str:
     return read_session(request)
+
+
+def require_monitoring_or_admin(request: Request) -> str:
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header[7:].strip()
+        expected = get_settings().monitoring_token
+        if expected and token and secrets.compare_digest(token, expected):
+            return "monitoring"
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid monitoring token"
+        )
+    return require_admin(request)
 
 
 def _csrf_serializer() -> URLSafeTimedSerializer:

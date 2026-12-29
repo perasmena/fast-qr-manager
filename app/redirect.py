@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from app import geoip, repository
+from app import auth, geoip, repository
 from app.config import get_settings
 from app.db import get_connection
 from app.util import device_class_from_ua, hash_ip, hash_token, new_token
@@ -19,6 +19,7 @@ router = APIRouter()
 RATE_LIMIT_REQUESTS = 30
 RATE_LIMIT_WINDOW_SECONDS = 1.0
 RATE_LIMIT_MAX_BUCKETS = 10_000
+MAX_COOKIE_TOKEN_LEN = 256
 
 NO_CACHE_HEADERS = {"Cache-Control": "no-store"}
 
@@ -37,23 +38,24 @@ _buckets: dict[str, tuple[float, int]] = {}
 
 
 def _rate_limited(ip: str) -> bool:
+    key = auth.rate_limit_key(ip)
     now = time.monotonic()
     with _buckets_lock:
         if len(_buckets) >= RATE_LIMIT_MAX_BUCKETS:
             stale = [
-                key
-                for key, (start, _) in _buckets.items()
+                k
+                for k, (start, _) in _buckets.items()
                 if now - start >= RATE_LIMIT_WINDOW_SECONDS
             ]
-            for key in stale:
-                del _buckets[key]
-            if len(_buckets) >= RATE_LIMIT_MAX_BUCKETS and ip not in _buckets:
+            for k in stale:
+                del _buckets[k]
+            if len(_buckets) >= RATE_LIMIT_MAX_BUCKETS and key not in _buckets:
                 del _buckets[next(iter(_buckets))]
-        window_start, count = _buckets.get(ip, (now, 0))
+        window_start, count = _buckets.get(key, (now, 0))
         if now - window_start >= RATE_LIMIT_WINDOW_SECONDS:
             window_start, count = now, 0
         count += 1
-        _buckets[ip] = (window_start, count)
+        _buckets[key] = (window_start, count)
         return count > RATE_LIMIT_REQUESTS
 
 
@@ -91,18 +93,29 @@ def _is_trusted_proxy(ip_str: str, trusted_proxies: tuple[str, ...]) -> bool:
     return any(addr in network for network in DEFAULT_TRUSTED_PROXY_NETWORKS)
 
 
+def _parse_valid_ip(raw: str) -> str | None:
+    try:
+        return str(ipaddress.ip_address(raw))
+    except ValueError:
+        return None
+
+
 def _client_ip(request: Request, trusted_proxies: tuple[str, ...] = ()) -> str:
     peer = request.client.host if request.client else ""
     if not peer:
         return ""
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded and _is_trusted_proxy(peer, trusted_proxies):
-        hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
-        for hop in reversed(hops):
+        valid_hops = []
+        for raw_hop in forwarded.split(","):
+            parsed = _parse_valid_ip(raw_hop.strip())
+            if parsed is not None:
+                valid_hops.append(parsed)
+        for hop in reversed(valid_hops):
             if not _is_trusted_proxy(hop, trusted_proxies):
                 return hop
-        if hops:
-            return hops[0]
+        if valid_hops:
+            return valid_hops[0]
     return peer
 
 
@@ -126,7 +139,15 @@ def _fallback_response(code) -> RedirectResponse | HTMLResponse:
 
 
 def _log_scan(
-    conn, code_id: int, outcome: str, request: Request, settings, ip: str, token_hash: str | None
+    conn,
+    code_id: int,
+    outcome: str,
+    device_class: str,
+    settings,
+    ip: str,
+    token_hash: str | None,
+    *,
+    count_towards_cap: bool = True,
 ) -> None:
     salt = repository.get_ip_hash_salt(conn, settings.ip_hash_salt)
     repository.insert_scan(
@@ -134,9 +155,10 @@ def _log_scan(
         code_id,
         outcome=outcome,
         country=geoip.country_from_ip(ip, settings.geoip_db_path),
-        device_class=device_class_from_ua(request.headers.get("user-agent", "")),
+        device_class=device_class,
         ip_hash=hash_ip(salt, ip) if ip else None,
         visitor_token=token_hash,
+        count_towards_cap=count_towards_cap,
     )
 
 
@@ -146,6 +168,9 @@ def redirect_slug(slug: str, request: Request):
     ip = _client_ip(request, settings.trusted_proxies)
     if _rate_limited(ip):
         return HTMLResponse("Too many requests", status_code=429, headers=NO_CACHE_HEADERS)
+
+    device_class = device_class_from_ua(request.headers.get("user-agent", ""))
+    is_bot = device_class == "bot"
 
     conn = get_connection()
     try:
@@ -160,24 +185,26 @@ def redirect_slug(slug: str, request: Request):
 
         cookie_name = f"qrt_{slug}"
         cookie_token = request.cookies.get(cookie_name)
+        if cookie_token and len(cookie_token) > MAX_COOKIE_TOKEN_LEN:
+            cookie_token = None
         token_hash = hash_token(cookie_token) if cookie_token else None
 
         now = datetime.now(UTC)
         if not code["active"]:
-            _log_scan(conn, code["id"], "inactive", request, settings, ip, token_hash)
+            _log_scan(conn, code["id"], "inactive", device_class, settings, ip, token_hash)
             return _fallback_response(code)
 
         valid_from = _parse_dt(code["valid_from"])
         valid_until = _parse_dt(code["valid_until"])
         if (valid_from and now < valid_from) or (valid_until and now > valid_until):
-            _log_scan(conn, code["id"], "fallback", request, settings, ip, token_hash)
+            _log_scan(conn, code["id"], "fallback", device_class, settings, ip, token_hash)
             return _fallback_response(code)
 
         if (
             code["scan_cap"]
             and repository.count_destination_scans(conn, code["id"]) >= code["scan_cap"]
         ):
-            _log_scan(conn, code["id"], "fallback", request, settings, ip, token_hash)
+            _log_scan(conn, code["id"], "fallback", device_class, settings, ip, token_hash)
             return _fallback_response(code)
 
         if (
@@ -185,7 +212,7 @@ def redirect_slug(slug: str, request: Request):
             and token_hash
             and repository.has_visitor_token(conn, code["id"], token_hash)
         ):
-            _log_scan(conn, code["id"], "fallback", request, settings, ip, token_hash)
+            _log_scan(conn, code["id"], "fallback", device_class, settings, ip, token_hash)
             return _fallback_response(code)
 
         fresh_token = None
@@ -193,7 +220,16 @@ def redirect_slug(slug: str, request: Request):
             fresh_token = new_token()
             token_hash = hash_token(fresh_token)
 
-        _log_scan(conn, code["id"], "destination", request, settings, ip, token_hash)
+        _log_scan(
+            conn,
+            code["id"],
+            "destination",
+            device_class,
+            settings,
+            ip,
+            token_hash,
+            count_towards_cap=not is_bot,
+        )
         response = RedirectResponse(code["destination"], status_code=302, headers=NO_CACHE_HEADERS)
         if fresh_token:
             response.set_cookie(

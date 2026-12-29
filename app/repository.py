@@ -91,13 +91,15 @@ def insert_scan(
     device_class: str | None = None,
     ip_hash: str | None = None,
     visitor_token: str | None = None,
+    *,
+    count_towards_cap: bool = True,
 ) -> None:
     conn.execute(
         "INSERT INTO scans (code_id, country, device_class, outcome, ip_hash, visitor_token)"
         " VALUES (?, ?, ?, ?, ?, ?)",
         (code_id, country, device_class, outcome, ip_hash, visitor_token),
     )
-    if outcome == "destination":
+    if outcome == "destination" and count_towards_cap:
         conn.execute(
             "UPDATE codes SET destination_scans = destination_scans + 1 WHERE id = ?",
             (code_id,),
@@ -307,12 +309,23 @@ def stats_for_campaign(
     }
 
 
-def export_scans(conn: sqlite3.Connection, code_id: int) -> list[dict]:
-    rows = conn.execute(
+def iter_export_scans(
+    conn: sqlite3.Connection, code_id: int, *, batch_size: int = 1000
+):
+    cursor = conn.execute(
         "SELECT ts, country, device_class, outcome FROM scans WHERE code_id = ? ORDER BY ts",
         (code_id,),
-    ).fetchall()
-    return [dict(r) for r in rows]
+    )
+    while True:
+        batch = cursor.fetchmany(batch_size)
+        if not batch:
+            break
+        for row in batch:
+            yield dict(row)
+
+
+def export_scans(conn: sqlite3.Connection, code_id: int) -> list[dict]:
+    return list(iter_export_scans(conn, code_id))
 
 
 def export_daily(conn: sqlite3.Connection, code_id: int) -> list[dict]:
@@ -331,6 +344,7 @@ def detect_anomalies(
     fallback_threshold: float = 0.3,
     expected_countries: tuple[str, ...] = (),
     foreign_threshold: float = 0.5,
+    bot_min_scans: int = 50,
 ) -> list[dict]:
     cutoff = (datetime.now(UTC) - timedelta(hours=window_hours)).strftime("%Y-%m-%d %H:%M:%S")
     alerts: list[dict] = []
@@ -388,13 +402,68 @@ def detect_anomalies(
                     }
                 )
 
+    bot_rows = conn.execute(
+        "SELECT c.slug AS slug, COUNT(*) AS bot_scans,"
+        " SUM(CASE WHEN s.outcome != 'destination' THEN 1 ELSE 0 END) AS bot_fallbacks"
+        " FROM scans s JOIN codes c ON c.id = s.code_id"
+        " WHERE s.ts >= ? AND s.device_class = 'bot'"
+        " GROUP BY s.code_id ORDER BY c.slug",
+        (cutoff,),
+    ).fetchall()
+    for row in bot_rows:
+        bot_scans = row["bot_scans"]
+        if bot_scans >= bot_min_scans:
+            alerts.append(
+                {
+                    "type": "bot_spike",
+                    "slug": row["slug"],
+                    "bot_scans": bot_scans,
+                    "bot_fallbacks": row["bot_fallbacks"] or 0,
+                }
+            )
+
     return alerts
 
 
 def purge_old_scans(conn: sqlite3.Connection, retention_days: int = 90) -> int:
     cutoff = (datetime.now(UTC) - timedelta(days=retention_days)).strftime(
-        "%Y-%m-%d %H:%M:%S"
+        "%Y-%m-%d 00:00:00"
     )
     cursor = conn.execute("DELETE FROM scans WHERE ts < ?", (cutoff,))
+    conn.commit()
+    return cursor.rowcount
+
+
+def create_session(
+    conn: sqlite3.Connection, sid: str, admin_user: str, ttl_seconds: int
+) -> None:
+    expires_at = (datetime.now(UTC) + timedelta(seconds=ttl_seconds)).strftime(
+        "%Y-%m-%d %H:%M:%S"
+    )
+    conn.execute(
+        "INSERT INTO sessions (sid, admin_user, expires_at) VALUES (?, ?, ?)",
+        (sid, admin_user, expires_at),
+    )
+    conn.commit()
+
+
+def is_session_active(conn: sqlite3.Connection, sid: str, admin_user: str) -> bool:
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    row = conn.execute(
+        "SELECT 1 FROM sessions WHERE sid = ? AND admin_user = ? AND expires_at > ? LIMIT 1",
+        (sid, admin_user, now),
+    ).fetchone()
+    return row is not None
+
+
+def revoke_session(conn: sqlite3.Connection, sid: str) -> bool:
+    cursor = conn.execute("DELETE FROM sessions WHERE sid = ?", (sid,))
+    conn.commit()
+    return cursor.rowcount > 0
+
+
+def purge_expired_sessions(conn: sqlite3.Connection) -> int:
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    cursor = conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
     conn.commit()
     return cursor.rowcount

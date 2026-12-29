@@ -16,7 +16,7 @@ if [ -n "${GEOIP_MMDB_URL:-}" ]; then
       ;;
     *)
       curl -fsSL "$GEOIP_MMDB_URL" -o "$TMP/geoip.tar.gz"
-      tar -xzf "$TMP/geoip.tar.gz" -C "$TMP"
+      tar --no-same-owner --no-same-permissions -xzf "$TMP/geoip.tar.gz" -C "$TMP"
       FOUND=$(find "$TMP" -type f -name '*.mmdb' | head -n 1)
       [ -n "$FOUND" ] || { echo "no .mmdb file found in archive" >&2; exit 1; }
       mv "$FOUND" "$TMP/geoip.mmdb"
@@ -26,7 +26,7 @@ else
   : "${GEOIP_LICENSE_KEY:?set GEOIP_LICENSE_KEY or GEOIP_MMDB_URL}"
   printf 'url = "https://download.maxmind.com/app/geoip_download?edition_id=GeoLite2-Country&license_key=%s&suffix=tar.gz"\n' \
     "$GEOIP_LICENSE_KEY" | curl -fsSL -K - -o "$TMP/geoip.tar.gz"
-  tar -xzf "$TMP/geoip.tar.gz" -C "$TMP"
+  tar --no-same-owner --no-same-permissions -xzf "$TMP/geoip.tar.gz" -C "$TMP"
   FOUND=$(find "$TMP" -type f -name '*.mmdb' | head -n 1)
   [ -n "$FOUND" ] || { echo "no .mmdb file found in archive" >&2; exit 1; }
   mv "$FOUND" "$TMP/geoip.mmdb"
