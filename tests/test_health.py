@@ -1,5 +1,6 @@
 import logging
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.db import SQLITE_BUSY_TIMEOUT_MS, get_connection
@@ -55,20 +56,20 @@ def test_sqlite_connection_pragmas(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_warns_on_https_with_default_secrets(monkeypatch, caplog):
+def test_fails_closed_on_https_with_default_secrets(monkeypatch):
     monkeypatch.setenv("BASE_URL", "https://qr.example.com")
     monkeypatch.delenv("SECRET_KEY", raising=False)
     monkeypatch.delenv("IP_HASH_SALT", raising=False)
-    with caplog.at_level(logging.WARNING, logger="app.config"):
+    with pytest.raises(RuntimeError) as exc_info:
         create_app()
-    assert "SECRET_KEY" in caplog.text
-    assert "IP_HASH_SALT" in caplog.text
+    assert "SECRET_KEY" in str(exc_info.value)
+    assert "IP_HASH_SALT" in str(exc_info.value)
 
 
 def test_no_warning_with_custom_secrets_or_http(monkeypatch, caplog):
     monkeypatch.setenv("BASE_URL", "https://qr.example.com")
-    monkeypatch.setenv("SECRET_KEY", "custom-strong-secret")
-    monkeypatch.setenv("IP_HASH_SALT", "custom-strong-salt")
+    monkeypatch.setenv("SECRET_KEY", "custom-strong-secret-at-least-32-chars")
+    monkeypatch.setenv("IP_HASH_SALT", "custom-strong-salt-at-least-32-chars")
     with caplog.at_level(logging.WARNING, logger="app.config"):
         create_app()
     assert caplog.text == ""

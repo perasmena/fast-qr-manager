@@ -73,19 +73,23 @@ def campaign_stats(
         conn.close()
 
 
-def _stream_csv(rows: list[dict]):
-    fieldnames = ["ts", "country", "device_class", "outcome"]
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=fieldnames)
-    writer.writeheader()
-    yield buf.getvalue()
-    buf.seek(0)
-    buf.truncate(0)
-    for row in rows:
-        writer.writerow(row)
+def _stream_csv_from_db(code_id: int):
+    conn = get_connection()
+    try:
+        fieldnames = ["ts", "country", "device_class", "outcome"]
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=fieldnames)
+        writer.writeheader()
         yield buf.getvalue()
         buf.seek(0)
         buf.truncate(0)
+        for row in repository.iter_export_scans(conn, code_id):
+            writer.writerow(row)
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+    finally:
+        conn.close()
 
 
 @router.get("/codes/{slug}/export")
@@ -95,14 +99,15 @@ def code_export(slug: str, format: str = "json", admin_user: str = Depends(auth.
     conn = get_connection()
     try:
         code = _code_or_404(conn, slug)
-        rows = repository.export_scans(conn, code["id"])
-        daily = repository.export_daily(conn, code["id"]) if format == "json" else []
+        code_id = code["id"]
+        if format == "json":
+            rows = repository.export_scans(conn, code_id)
+            daily = repository.export_daily(conn, code_id)
+            return JSONResponse({"slug": slug, "scans": rows, "daily": daily})
     finally:
         conn.close()
-    if format == "json":
-        return JSONResponse({"slug": slug, "scans": rows, "daily": daily})
     return StreamingResponse(
-        _stream_csv(rows),
+        _stream_csv_from_db(code_id),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{slug}-scans.csv"'},
     )
@@ -114,8 +119,9 @@ def monitoring_anomalies(
     min_scans: int = Query(default=10, ge=1),
     fallback_threshold: float = Query(default=0.3, gt=0.0, le=1.0),
     foreign_threshold: float = Query(default=0.5, gt=0.0, le=1.0),
+    bot_min_scans: int = Query(default=50, ge=1),
     expected_countries: str | None = None,
-    admin_user: str = Depends(auth.require_admin),
+    caller: str = Depends(auth.require_monitoring_or_admin),
 ):
     if expected_countries is not None:
         countries = tuple(c.strip().upper() for c in expected_countries.split(",") if c.strip())
@@ -130,6 +136,7 @@ def monitoring_anomalies(
             fallback_threshold=fallback_threshold,
             expected_countries=countries,
             foreign_threshold=foreign_threshold,
+            bot_min_scans=bot_min_scans,
         )
     finally:
         conn.close()

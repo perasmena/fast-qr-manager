@@ -15,9 +15,10 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
     "Content-Security-Policy": (
         "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
-        " frame-ancestors 'none'"
+        " base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
     ),
 }
 
@@ -38,8 +39,17 @@ async def lifespan(app: FastAPI):
 
 
 def create_app() -> FastAPI:
-    warn_insecure_defaults(get_settings())
-    app = FastAPI(title="fast-qr-manager", version="0.1.0", lifespan=lifespan)
+    settings = get_settings()
+    warn_insecure_defaults(settings)
+    show_docs = settings.enable_docs or not settings.base_url.startswith("https://")
+    app = FastAPI(
+        title="fast-qr-manager",
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if show_docs else None,
+        redoc_url="/redoc" if show_docs else None,
+        openapi_url="/openapi.json" if show_docs else None,
+    )
 
     app.include_router(redirect.router)
     app.include_router(admin.api_router)
@@ -59,6 +69,9 @@ def create_app() -> FastAPI:
             response.headers[key] = value
         if get_settings().base_url.startswith("https://"):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        path = request.url.path
+        if path in ("/admin", "/api") or path.startswith(("/admin/", "/api/")):
+            response.headers.setdefault("Cache-Control", "no-store")
         return response
 
     @app.get("/privacy", response_class=HTMLResponse)

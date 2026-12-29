@@ -14,10 +14,20 @@ MIGRATIONS = {
         "code_slug TEXT, "
         "detail TEXT)"
     ),
+    "003_sessions_and_indexes": (
+        "CREATE TABLE IF NOT EXISTS sessions ("
+        "sid TEXT PRIMARY KEY, "
+        "admin_user TEXT NOT NULL, "
+        "created_at TEXT NOT NULL DEFAULT (datetime('now')), "
+        "expires_at TEXT NOT NULL); "
+        "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at); "
+        "CREATE INDEX IF NOT EXISTS idx_scans_code_visitor ON scans(code_id, visitor_token);"
+    ),
 }
 
 
 def apply_migrations(conn: sqlite3.Connection) -> None:
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         "id INTEGER PRIMARY KEY AUTOINCREMENT, "

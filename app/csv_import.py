@@ -163,126 +163,154 @@ def import_codes_csv(
     parsed_rows: list[tuple[int, str | None, dict]] = []
     seen_slugs: dict[str, int] = {}
 
-    for row_num, raw_row in enumerate(reader, start=2):
-        # Extra trailing columns beyond header count
-        if None in raw_row:
-            result.errors.append(
-                {"row": row_num, "field": "row", "message": "too many columns in row"}
-            )
-            continue
-
-        # Ignore completely blank lines
-        if all(not (v or "").strip() for v in raw_row.values()):
-            continue
-
-        if len(parsed_rows) >= MAX_CSV_ROWS:
-            result.errors.append(
-                {
-                    "row": row_num,
-                    "field": "file",
-                    "message": f"CSV exceeds maximum of {MAX_CSV_ROWS} rows",
-                }
-            )
-            return result
-
-        row_errors_before = len(result.errors)
-
-        destination = _opt_str(raw_row.get("destination"))
-        if not destination:
-            result.errors.append(
-                {"row": row_num, "field": "destination", "message": "destination is required"}
-            )
-        else:
-            try:
-                admin.validate_url(destination, "destination")
-            except HTTPException as exc:
+    row_num = 1
+    try:
+        for row_num, raw_row in enumerate(reader, start=2):
+            # Extra trailing columns beyond header count
+            if None in raw_row:
                 result.errors.append(
-                    {"row": row_num, "field": "destination", "message": str(exc.detail)}
+                    {"row": row_num, "field": "row", "message": "too many columns in row"}
                 )
+                continue
 
-        fallback_url = _opt_str(raw_row.get("fallback_url"))
-        if fallback_url is not None:
-            try:
-                admin.validate_url(fallback_url, "fallback_url")
-            except HTTPException as exc:
-                result.errors.append(
-                    {"row": row_num, "field": "fallback_url", "message": str(exc.detail)}
-                )
+            # Ignore completely blank lines
+            if all(not (v or "").strip() for v in raw_row.values()):
+                continue
 
-        slug = _opt_str(raw_row.get("slug"))
-        if slug is not None:
-            if not is_valid_slug(slug):
+            if len(parsed_rows) >= MAX_CSV_ROWS:
                 result.errors.append(
                     {
                         "row": row_num,
-                        "field": "slug",
-                        "message": "slug must be 3-64 lowercase alphanumeric characters or hyphens",
+                        "field": "file",
+                        "message": f"CSV exceeds maximum of {MAX_CSV_ROWS} rows",
                     }
                 )
-            elif slug in seen_slugs:
+                return result
+
+            row_errors_before = len(result.errors)
+
+            destination = _opt_str(raw_row.get("destination"))
+            if not destination:
                 result.errors.append(
-                    {
-                        "row": row_num,
-                        "field": "slug",
-                        "message": f"duplicate slug '{slug}' (first seen on row {seen_slugs[slug]})",
-                    }
+                    {"row": row_num, "field": "destination", "message": "destination is required"}
                 )
             else:
-                seen_slugs[slug] = row_num
+                try:
+                    admin.validate_url(destination, "destination")
+                except HTTPException as exc:
+                    result.errors.append(
+                        {"row": row_num, "field": "destination", "message": str(exc.detail)}
+                    )
 
-        valid_from = _opt_str(raw_row.get("valid_from"))
-        valid_until = _opt_str(raw_row.get("valid_until"))
-        try:
-            admin.validate_time_window(valid_from, valid_until)
-        except HTTPException as exc:
-            result.errors.append(
-                {"row": row_num, "field": "valid_from", "message": str(exc.detail)}
-            )
+            fallback_url = _opt_str(raw_row.get("fallback_url"))
+            if fallback_url is not None:
+                try:
+                    admin.validate_url(fallback_url, "fallback_url")
+                except HTTPException as exc:
+                    result.errors.append(
+                        {"row": row_num, "field": "fallback_url", "message": str(exc.detail)}
+                    )
 
-        scan_cap_raw = _opt_str(raw_row.get("scan_cap"))
-        scan_cap: int | None = None
-        if scan_cap_raw is not None:
+            slug = _opt_str(raw_row.get("slug"))
+            if slug is not None:
+                if not is_valid_slug(slug):
+                    result.errors.append(
+                        {
+                            "row": row_num,
+                            "field": "slug",
+                            "message": "slug must be 3-64 lowercase alphanumeric characters or hyphens",
+                        }
+                    )
+                elif slug in seen_slugs:
+                    result.errors.append(
+                        {
+                            "row": row_num,
+                            "field": "slug",
+                            "message": f"duplicate slug '{slug}' (first seen on row {seen_slugs[slug]})",
+                        }
+                    )
+                else:
+                    seen_slugs[slug] = row_num
+
+            valid_from = _opt_str(raw_row.get("valid_from"))
+            valid_until = _opt_str(raw_row.get("valid_until"))
             try:
-                scan_cap = int(scan_cap_raw)
-                if scan_cap < 1:
-                    raise ValueError
-            except ValueError:
+                admin.validate_time_window(valid_from, valid_until)
+            except HTTPException as exc:
                 result.errors.append(
-                    {"row": row_num, "field": "scan_cap", "message": "scan_cap must be integer >= 1"}
+                    {"row": row_num, "field": "valid_from", "message": str(exc.detail)}
                 )
 
-        try:
-            active = _parse_bool(raw_row.get("active"), default=1, field_name="active")
-        except ValueError as exc:
-            result.errors.append({"row": row_num, "field": "active", "message": str(exc)})
-            active = 1
+            scan_cap_raw = _opt_str(raw_row.get("scan_cap"))
+            scan_cap: int | None = None
+            if scan_cap_raw is not None:
+                try:
+                    scan_cap = int(scan_cap_raw)
+                    if scan_cap < 1:
+                        raise ValueError
+                except ValueError:
+                    result.errors.append(
+                        {
+                            "row": row_num,
+                            "field": "scan_cap",
+                            "message": "scan_cap must be integer >= 1",
+                        }
+                    )
 
-        try:
-            one_time = _parse_bool(raw_row.get("one_time"), default=0, field_name="one_time")
-        except ValueError as exc:
-            result.errors.append({"row": row_num, "field": "one_time", "message": str(exc)})
-            one_time = 0
+            try:
+                active = _parse_bool(raw_row.get("active"), default=1, field_name="active")
+            except ValueError as exc:
+                result.errors.append({"row": row_num, "field": "active", "message": str(exc)})
+                active = 1
 
-        if len(result.errors) == row_errors_before:
-            fields: dict = {"destination": destination}
-            # Preserve explicit columns present in the CSV so "update" only overwrites provided fields
-            present = set(normalized_headers)
-            optional_map = {
-                "fallback_url": fallback_url,
+            try:
+                one_time = _parse_bool(raw_row.get("one_time"), default=0, field_name="one_time")
+            except ValueError as exc:
+                result.errors.append({"row": row_num, "field": "one_time", "message": str(exc)})
+                one_time = 0
+
+            meta_fields = {
                 "title": _opt_str(raw_row.get("title")),
                 "page": _opt_str(raw_row.get("page")),
                 "campaign": _opt_str(raw_row.get("campaign")),
                 "notes": _opt_str(raw_row.get("notes")),
-                "valid_from": valid_from,
-                "valid_until": valid_until,
-                "scan_cap": scan_cap,
-                "active": active,
-                "one_time": one_time,
             }
-            for col, val in optional_map.items():
-                if col in present:
-                    fields[col] = val
-            parsed_rows.append((row_num, slug, fields))
+            for col_name, col_limit in (
+                ("title", admin.MAX_SHORT_TEXT),
+                ("page", admin.MAX_SHORT_TEXT),
+                ("campaign", admin.MAX_SHORT_TEXT),
+                ("notes", admin.MAX_NOTES_TEXT),
+            ):
+                val = meta_fields[col_name]
+                if val is not None and len(val) > col_limit:
+                    result.errors.append(
+                        {
+                            "row": row_num,
+                            "field": col_name,
+                            "message": f"{col_name} exceeds {col_limit} character limit",
+                        }
+                    )
+
+            if len(result.errors) == row_errors_before:
+                fields: dict = {"destination": destination}
+                # Preserve explicit columns present in the CSV so "update" only overwrites provided fields
+                present = set(normalized_headers)
+                optional_map = {
+                    "fallback_url": fallback_url,
+                    **meta_fields,
+                    "valid_from": valid_from,
+                    "valid_until": valid_until,
+                    "scan_cap": scan_cap,
+                    "active": active,
+                    "one_time": one_time,
+                }
+                for col, val in optional_map.items():
+                    if col in present:
+                        fields[col] = val
+                parsed_rows.append((row_num, slug, fields))
+    except csv.Error as exc:
+        result.errors.append({"row": row_num, "field": "file", "message": f"malformed CSV: {exc}"})
+        return result
 
     if not parsed_rows and not result.errors:
         result.errors.append({"row": 1, "field": "file", "message": "CSV contains no data rows"})
@@ -354,19 +382,22 @@ def import_codes_csv(
             result.created += 1
             result.slugs.append(new_slug)
 
+        audit_detail: dict = {
+            "created": result.created,
+            "updated": result.updated,
+            "skipped": result.skipped,
+            "on_duplicate": on_duplicate,
+            "slugs": result.slugs[:100],
+        }
+        if len(result.slugs) > 100:
+            audit_detail["slugs_truncated"] = True
+
         repository.log_audit(
             conn,
             admin_user,
             "bulk_import",
             None,
-            json.dumps(
-                {
-                    "created": result.created,
-                    "updated": result.updated,
-                    "skipped": result.skipped,
-                    "on_duplicate": on_duplicate,
-                }
-            ),
+            json.dumps(audit_detail),
             commit=False,
         )
         conn.commit()

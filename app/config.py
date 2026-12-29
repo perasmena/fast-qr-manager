@@ -21,6 +21,8 @@ class Settings:
     privacy_contact_email: str = ""
     controller_name: str = ""
     expected_countries: tuple[str, ...] = ()
+    monitoring_token: str = ""
+    enable_docs: bool = False
 
 
 def get_settings() -> Settings:
@@ -30,6 +32,7 @@ def get_settings() -> Settings:
     expected_countries = tuple(
         c.strip().upper() for c in raw_countries.split(",") if c.strip()
     )
+    enable_docs = os.environ.get("ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
     return Settings(
         database_path=os.environ.get("DATABASE_PATH", "data/fast-qr-manager.db"),
         base_url=os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/"),
@@ -42,19 +45,32 @@ def get_settings() -> Settings:
         privacy_contact_email=os.environ.get("PRIVACY_CONTACT_EMAIL", "").strip(),
         controller_name=os.environ.get("CONTROLLER_NAME", "").strip(),
         expected_countries=expected_countries,
+        monitoring_token=os.environ.get("MONITORING_TOKEN", "").strip(),
+        enable_docs=enable_docs,
     )
+
+
+def _is_insecure_secret(value: str, default: str) -> bool:
+    stripped = (value or "").strip()
+    if not stripped or stripped == default:
+        return True
+    return stripped.startswith("[") and stripped.endswith("]")
 
 
 def warn_insecure_defaults(settings: Settings) -> None:
     if not settings.base_url.startswith("https://"):
         return
     insecure = []
-    if not settings.secret_key or settings.secret_key == DEFAULT_SECRET_KEY:
+    if _is_insecure_secret(settings.secret_key, DEFAULT_SECRET_KEY):
         insecure.append("SECRET_KEY")
-    if not settings.ip_hash_salt or settings.ip_hash_salt == DEFAULT_IP_HASH_SALT:
+    if _is_insecure_secret(settings.ip_hash_salt, DEFAULT_IP_HASH_SALT):
         insecure.append("IP_HASH_SALT")
     if insecure:
-        logger.warning(
-            "BASE_URL uses https:// with default/empty secrets: %s. Set strong values in production.",
-            ", ".join(insecure),
+        raise RuntimeError(
+            f"Refusing to start with BASE_URL=https:// and insecure/default secrets: "
+            f"{', '.join(insecure)}. Set strong random values in production."
         )
+    if len(settings.secret_key) < 32:
+        logger.warning("SECRET_KEY is shorter than 32 characters; use at least 32 random bytes.")
+    if len(settings.ip_hash_salt) < 32:
+        logger.warning("IP_HASH_SALT is shorter than 32 characters; use at least 32 random bytes.")

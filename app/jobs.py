@@ -25,6 +25,7 @@ def run_maintenance() -> tuple[int, int]:
     conn = get_connection()
     try:
         aggregated = repository.aggregate_daily(conn)
+        repository.purge_expired_sessions(conn)
     finally:
         conn.close()
     deleted = purge_retention()

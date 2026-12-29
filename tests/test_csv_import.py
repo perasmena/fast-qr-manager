@@ -108,6 +108,7 @@ def test_api_import_bom_auto_slug_raw_csv_and_audit(client):
             "updated": 0,
             "skipped": 0,
             "on_duplicate": "error",
+            "slugs": data["slugs"],
         }
     finally:
         conn.close()
