@@ -144,8 +144,32 @@ def get_ip_hash_salt(conn: sqlite3.Connection, fallback: str) -> str:
 
 def rotate_ip_hash_salt(conn: sqlite3.Connection) -> str:
     salt = secrets.token_hex(32)
-    set_setting(conn, "ip_hash_salt", salt)
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ("ip_hash_salt", salt),
+    )
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?, ?)"
+        " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        ("ip_hash_salt_rotated_at", now),
+    )
+    conn.commit()
     return salt
+
+
+def rotate_ip_hash_salt_if_due(conn: sqlite3.Connection, max_age_days: int = 30) -> str | None:
+    rotated_raw = get_setting(conn, "ip_hash_salt_rotated_at")
+    cutoff = (datetime.now(UTC) - timedelta(days=max_age_days)).strftime("%Y-%m-%d %H:%M:%S")
+    if rotated_raw is not None:
+        if rotated_raw <= cutoff:
+            return rotate_ip_hash_salt(conn)
+        return None
+    oldest = conn.execute("SELECT MIN(ts) AS min_ts FROM scans").fetchone()
+    if oldest and oldest["min_ts"] and oldest["min_ts"] <= cutoff:
+        return rotate_ip_hash_salt(conn)
+    return None
 
 
 def log_audit(
@@ -284,26 +308,78 @@ def stats_for_campaign(
     to_day: str | None = None,
     exclude_bots: bool = True,
 ) -> dict:
-    codes = conn.execute("SELECT id FROM codes WHERE campaign = ?", (campaign,)).fetchall()
+    code_count = conn.execute(
+        "SELECT COUNT(*) AS n FROM codes WHERE campaign = ?", (campaign,)
+    ).fetchone()["n"]
+
+    daily_clauses = ["c.campaign = ?"]
+    daily_params: list = [campaign]
+    if from_day:
+        daily_clauses.append("d.day >= ?")
+        daily_params.append(from_day)
+    if to_day:
+        daily_clauses.append("d.day <= ?")
+        daily_params.append(to_day)
+    daily_where = " AND ".join(daily_clauses)
+    daily_rows = conn.execute(
+        f"SELECT d.code_id, d.day, d.scans, d.uniques, d.fallbacks"
+        f" FROM scan_daily d JOIN codes c ON c.id = d.code_id WHERE {daily_where}",
+        daily_params,
+    ).fetchall()
+
+    raw_clauses = ["c.campaign = ?"]
+    raw_params: list = [campaign]
+    if from_day:
+        raw_clauses.append("date(s.ts) >= ?")
+        raw_params.append(from_day)
+    if to_day:
+        raw_clauses.append("date(s.ts) <= ?")
+        raw_params.append(to_day)
+    if exclude_bots:
+        raw_clauses.append("COALESCE(s.device_class, '') != 'bot'")
+    raw_where = " AND ".join(raw_clauses)
+    raw_rows = conn.execute(
+        f"SELECT s.code_id, date(s.ts) AS day, COUNT(*) AS scans,"
+        f" COUNT(DISTINCT COALESCE(s.ip_hash, s.visitor_token)) AS uniques,"
+        f" SUM(CASE WHEN s.outcome != 'destination' THEN 1 ELSE 0 END) AS fallbacks"
+        f" FROM scans s JOIN codes c ON c.id = s.code_id"
+        f" WHERE {raw_where} GROUP BY s.code_id, date(s.ts)",
+        raw_params,
+    ).fetchall()
+
+    by_code_day: dict[tuple[int, str], dict] = {
+        (r["code_id"], r["day"]): {
+            "day": r["day"],
+            "scans": r["scans"],
+            "uniques": r["uniques"],
+            "fallbacks": r["fallbacks"],
+        }
+        for r in daily_rows
+    }
+    for r in raw_rows:
+        by_code_day[(r["code_id"], r["day"])] = {
+            "day": r["day"],
+            "scans": r["scans"],
+            "uniques": r["uniques"],
+            "fallbacks": r["fallbacks"],
+        }
+
     series: dict[str, dict] = {}
     totals = {"scans": 0, "uniques": 0, "fallbacks": 0}
-    for code in codes:
-        s = stats_for_code(
-            conn, code["id"], from_day=from_day, to_day=to_day, exclude_bots=exclude_bots
-        )
-        for point in s["series"]:
-            day = point["day"]
-            if day not in series:
-                series[day] = {"day": day, "scans": 0, "uniques": 0, "fallbacks": 0}
-            series[day]["scans"] += point["scans"]
-            series[day]["uniques"] += point["uniques"]
-            series[day]["fallbacks"] += point["fallbacks"]
-            totals["scans"] += point["scans"]
-            totals["uniques"] += point["uniques"]
-            totals["fallbacks"] += point["fallbacks"]
+    for point in by_code_day.values():
+        day = point["day"]
+        if day not in series:
+            series[day] = {"day": day, "scans": 0, "uniques": 0, "fallbacks": 0}
+        series[day]["scans"] += point["scans"]
+        series[day]["uniques"] += point["uniques"]
+        series[day]["fallbacks"] += point["fallbacks"]
+        totals["scans"] += point["scans"]
+        totals["uniques"] += point["uniques"]
+        totals["fallbacks"] += point["fallbacks"]
+
     return {
         "campaign": campaign,
-        "codes": len(codes),
+        "codes": code_count,
         "totals": totals,
         "series": [series[d] for d in sorted(series)],
     }

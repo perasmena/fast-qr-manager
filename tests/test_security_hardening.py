@@ -343,3 +343,120 @@ def test_admin_and_api_no_store_headers_and_csp(https_client):
     ]
     r_qr = https_client.get(f"/api/codes/{slug}/qr.svg")
     assert r_qr.headers["cache-control"] == "private, max-age=300"
+
+
+def test_csp_has_no_unsafe_inline_and_static_css_loads(https_client):
+    _login(https_client)
+    css = https_client.get("/static/style.css")
+    assert css.status_code == 200
+    assert "text/css" in css.headers["content-type"]
+
+    for path in ("/privacy", "/admin/login", "/admin/codes", "/admin/codes/new", "/admin/codes/import"):
+        resp = https_client.get(path)
+        assert resp.status_code == 200
+        assert "'unsafe-inline'" not in resp.headers["content-security-policy"]
+        assert "style-src 'self'" in resp.headers["content-security-policy"]
+        assert "<style" not in resp.text
+        assert 'style="' not in resp.text
+
+
+def test_ip_hash_uses_out_of_band_pepper_and_calendar_rotation(https_client, monkeypatch):
+    from app.util import hash_ip
+
+    # Out-of-band pepper changes output even when DB salt is identical
+    h1 = hash_ip("db-salt", "203.0.113.7", pepper="env-pepper-A")
+    h2 = hash_ip("db-salt", "203.0.113.7", pepper="env-pepper-B")
+    assert h1 != h2
+
+    # Calendar rotation triggers after 30 days even when no scans are old enough to purge
+    conn = get_connection()
+    try:
+        repository.set_setting(conn, "ip_hash_salt", "old-db-salt")
+        repository.set_setting(conn, "ip_hash_salt_rotated_at", "2020-01-01 00:00:00")
+        rotated = repository.rotate_ip_hash_salt_if_due(conn, max_age_days=30)
+        assert rotated is not None and rotated != "old-db-salt"
+        # Immediate re-check must not rotate again
+        assert repository.rotate_ip_hash_salt_if_due(conn, max_age_days=30) is None
+    finally:
+        conn.close()
+
+
+def test_enriched_audit_log_auth_diffs_and_exports(https_client):
+    import json
+
+    # Failed login recorded with hashed IP only (never raw IP)
+    bad = https_client.post(
+        "/admin/login",
+        data={"username": "admin", "password": "wrong"},
+        follow_redirects=False,
+    )
+    assert bad.status_code == 401
+
+    _login(https_client)
+    slug = https_client.post("/api/codes", json={"destination": "https://example.com/v1"}).json()[
+        "slug"
+    ]
+    https_client.patch(f"/api/codes/{slug}", json={"destination": "https://example.com/v2"})
+    assert https_client.get(f"/api/codes/{slug}/export", params={"format": "csv"}).status_code == 200
+    https_client.delete(f"/api/codes/{slug}")
+
+    csrf = re.search(r'name="csrf" value="([^"]+)"', https_client.get("/admin/codes").text).group(1)
+    https_client.post("/admin/logout", data={"csrf": csrf}, follow_redirects=False)
+
+    conn = get_connection()
+    try:
+        rows = repository.list_audit(conn, limit=20)
+    finally:
+        conn.close()
+
+    by_action = {r["action"]: r for r in rows}
+    assert {"login_failure", "login_success", "create", "update", "export", "delete", "logout"} <= set(
+        by_action
+    )
+
+    fail_detail = json.loads(by_action["login_failure"]["detail"])
+    assert fail_detail["ip_hash"] and fail_detail["ip_hash"] != "testclient"
+
+    upd_detail = json.loads(by_action["update"]["detail"])
+    assert upd_detail["destination"] == "https://example.com/v2"
+    assert upd_detail["previous"]["destination"] == "https://example.com/v1"
+
+    del_detail = json.loads(by_action["delete"]["detail"])
+    assert del_detail["destination"] == "https://example.com/v2"
+
+    exp_detail = json.loads(by_action["export"]["detail"])
+    assert exp_detail == {"format": "csv"}
+
+
+def test_campaign_stats_merges_daily_and_raw_without_n_plus_1(https_client):
+    _login(https_client)
+    conn = get_connection()
+    try:
+        s1 = repository.create_code(conn, destination="https://example.com/1", campaign="book-2026")
+        s2 = repository.create_code(conn, destination="https://example.com/2", campaign="book-2026")
+        c1 = repository.get_code_by_slug(conn, s1)
+        c2 = repository.get_code_by_slug(conn, s2)
+        conn.execute(
+            "INSERT INTO scan_daily (code_id, day, scans, uniques, fallbacks) VALUES (?, ?, ?, ?, ?)",
+            (c1["id"], "2025-05-01", 10, 8, 1),
+        )
+        conn.execute(
+            "INSERT INTO scan_daily (code_id, day, scans, uniques, fallbacks) VALUES (?, ?, ?, ?, ?)",
+            (c2["id"], "2025-05-01", 5, 4, 0),
+        )
+        conn.commit()
+        repository.insert_scan(
+            conn, c1["id"], outcome="destination", country="DE", device_class="mobile", ip_hash="h1"
+        )
+        repository.insert_scan(
+            conn, c2["id"], outcome="fallback", country="DE", device_class="desktop", ip_hash="h2"
+        )
+    finally:
+        conn.close()
+
+    r = https_client.get("/api/campaigns/book-2026/stats")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["codes"] == 2
+    assert body["totals"] == {"scans": 17, "uniques": 14, "fallbacks": 2}
+    assert body["series"][0] == {"day": "2025-05-01", "scans": 15, "uniques": 12, "fallbacks": 1}

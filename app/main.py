@@ -3,6 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app import admin, admin_ui, jobs, migrations, qr_render, redirect, stats
@@ -10,6 +11,7 @@ from app.config import get_settings, warn_insecure_defaults
 from app.db import get_connection
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+STATIC_DIR = Path(__file__).parent / "static"
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -17,7 +19,7 @@ SECURITY_HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
     "Content-Security-Policy": (
-        "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline';"
+        "default-src 'self'; img-src 'self' data:; style-src 'self';"
         " base-uri 'none'; form-action 'self'; object-src 'none'; frame-ancestors 'none'"
     ),
 }
@@ -51,6 +53,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json" if show_docs else None,
     )
 
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
     app.include_router(redirect.router)
     app.include_router(admin.api_router)
     app.include_router(admin.web_router)

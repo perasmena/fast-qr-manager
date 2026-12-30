@@ -17,7 +17,7 @@
   <label>Valid from (UTC) <input type="text" name="valid_from" placeholder="2026-01-01T00:00:00Z" value="{{ vals.valid_from or '' if vals else '' }}"></label>
   <label>Valid until (UTC) <input type="text" name="valid_until" placeholder="2026-12-31T23:59:59Z" value="{{ vals.valid_until or '' if vals else '' }}"></label>
   <label>Scan cap (max scans that get the destination) <input type="number" name="scan_cap" min="1" value="{{ vals.scan_cap if vals and vals.scan_cap is not none else '' }}"></label>
-  <label><input type="checkbox" name="one_time" {% if vals and vals.one_time %}checked{% endif %}> One-time per user</label>
+  <label><input type="checkbox" name="one_time" {% if vals and vals.one_time %}checked{% endif %}> One-time per browser (soft cookie limit; combine with scan cap for strict limits)</label>
   <label><input type="checkbox" name="active" {% if not vals or vals.active %}checked{% endif %}> Active</label>
   <button type="submit">Save</button>
 </form>

@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import re
 import secrets
 
@@ -9,8 +10,9 @@ def new_slug(length: int = 8) -> str:
     return "".join(secrets.choice(SLUG_ALPHABET) for _ in range(length))
 
 
-def hash_ip(salt: str, ip: str) -> str:
-    return hashlib.sha256(f"{salt}:{ip}".encode()).hexdigest()
+def hash_ip(salt: str, ip: str, *, pepper: str = "") -> str:
+    key = f"{pepper}:{salt}".encode() if pepper else salt.encode()
+    return hmac.new(key, ip.encode(), hashlib.sha256).hexdigest()
 
 
 def hash_token(token: str) -> str:

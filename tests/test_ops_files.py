@@ -31,12 +31,17 @@ def test_prod_compose_parses_and_has_required_services():
     assert services["app"]["read_only"] is True
     assert "ALL" in services["app"]["cap_drop"]
     assert "no-new-privileges:true" in services["app"]["security_opt"]
+    assert "mem_limit" in services["app"]
+    assert "pids_limit" in services["app"]
     assert "ALL" in services["caddy"]["cap_drop"]
     assert "no-new-privileges:true" in services["caddy"]["security_opt"]
+    assert "mem_limit" in services["caddy"]
+    assert "pids_limit" in services["caddy"]
 
     dockerfile = (ROOT / "Dockerfile").read_text()
     assert "USER appuser" in dockerfile
     assert "--no-access-log" in dockerfile
+    assert "--workers" in dockerfile
 
 
 def test_dev_compose_parses():
@@ -59,6 +64,8 @@ def test_scripts_exist_executable_and_valid_posix_sh():
     assert "age -r " in backup
     assert "rclone copyto " in backup
     assert "src.backup(" in backup
+    assert "PRAGMA quick_check" in backup
+    assert "BACKUP_PRUNE_REMOTE" in backup
 
     health = (ROOT / "scripts" / "healthcheck.sh").read_text()
     assert "--max-redirs 0" not in health
@@ -71,6 +78,8 @@ def test_scripts_exist_executable_and_valid_posix_sh():
 
     geoip_script = (ROOT / "scripts" / "fetch-geoip.sh").read_text()
     assert "--no-same-owner" in geoip_script
+    assert "tar.gz.sha256" in geoip_script
+    assert "safe_extract_mmdb" in geoip_script
 
 
 def test_prod_caddyfile_and_env_example_exist():
@@ -80,6 +89,7 @@ def test_prod_caddyfile_and_env_example_exist():
     assert "reverse_proxy app:8000" in caddyfile
     assert "request_body" in caddyfile
     assert "max_size" in caddyfile
+    assert "?Strict-Transport-Security" in caddyfile
     assert caddyfile.count("{") == caddyfile.count("}")
 
     env = (ROOT / ".env.prod.example").read_text()

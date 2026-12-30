@@ -149,14 +149,14 @@ def _log_scan(
     *,
     count_towards_cap: bool = True,
 ) -> None:
-    salt = repository.get_ip_hash_salt(conn, settings.ip_hash_salt)
+    db_salt = repository.get_ip_hash_salt(conn, "")
     repository.insert_scan(
         conn,
         code_id,
         outcome=outcome,
         country=geoip.country_from_ip(ip, settings.geoip_db_path),
         device_class=device_class,
-        ip_hash=hash_ip(salt, ip) if ip else None,
+        ip_hash=hash_ip(db_salt, ip, pepper=settings.ip_hash_salt) if ip else None,
         visitor_token=token_hash,
         count_towards_cap=count_towards_cap,
     )

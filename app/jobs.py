@@ -7,6 +7,7 @@ from app.db import get_connection
 logger = logging.getLogger(__name__)
 
 RETENTION_DAYS = 90
+SALT_ROTATION_DAYS = 30
 JOB_INTERVAL_SECONDS = 24 * 60 * 60
 
 
@@ -29,6 +30,12 @@ def run_maintenance() -> tuple[int, int]:
     finally:
         conn.close()
     deleted = purge_retention()
+    if deleted == 0:
+        conn = get_connection()
+        try:
+            repository.rotate_ip_hash_salt_if_due(conn, SALT_ROTATION_DAYS)
+        finally:
+            conn.close()
     return aggregated, deleted
 
 
@@ -45,3 +52,8 @@ def start_jobs(interval: float = JOB_INTERVAL_SECONDS) -> tuple[threading.Thread
     thread = threading.Thread(target=_job_loop, args=(stop_event, interval), daemon=True)
     thread.start()
     return thread, stop_event
+
+
+if __name__ == "__main__":
+    aggregated_rows, deleted_rows = run_maintenance()
+    print(f"maintenance ok: aggregated={aggregated_rows} deleted={deleted_rows}")

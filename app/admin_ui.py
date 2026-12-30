@@ -478,8 +478,12 @@ async def code_update(request: Request, slug: str):
                 },
                 status_code=422,
             )
+        existing_dict = dict(code)
+        previous = {k: existing_dict[k] for k in fields if k in existing_dict}
         repository.update_code(conn, slug, **fields)
-        repository.log_audit(conn, session["u"], "update", slug, json.dumps(fields))
+        repository.log_audit(
+            conn, session["u"], "update", slug, json.dumps({**fields, "previous": previous})
+        )
     finally:
         conn.close()
     response = RedirectResponse(f"/admin/codes/{slug}", status_code=303)
@@ -494,9 +498,16 @@ async def code_delete(request: Request, slug: str):
     auth.verify_csrf_token(session, form.get("csrf"))
     conn = get_connection()
     try:
-        if not repository.delete_code(conn, slug):
+        existing = repository.get_code_by_slug(conn, slug)
+        if existing is None or not repository.delete_code(conn, slug):
             raise HTTPException(status_code=404, detail="code not found")
-        repository.log_audit(conn, session["u"], "delete", slug, None)
+        repository.log_audit(
+            conn,
+            session["u"],
+            "delete",
+            slug,
+            json.dumps({"destination": existing["destination"], "campaign": existing["campaign"]}),
+        )
     finally:
         conn.close()
     response = RedirectResponse("/admin/codes", status_code=303)

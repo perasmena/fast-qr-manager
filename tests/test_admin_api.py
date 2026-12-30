@@ -181,5 +181,5 @@ def test_audit_log_written(client):
     finally:
         conn.close()
     actions = [row["action"] for row in rows]
-    assert actions == ["delete", "update", "create"]
+    assert actions == ["delete", "update", "create", "login_success"]
     assert all(row["admin_user"] == "admin" for row in rows)
